@@ -696,10 +696,136 @@
       text-overflow: ellipsis;
     }
     .topbar-actions {
+      position: relative;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       flex-shrink: 0;
+    }
+    .prefs-popover {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      z-index: 160;
+      width: 210px;
+      padding: 9px 10px;
+      background: var(--bg-surface);
+      border: var(--border-strong);
+      border-radius: 9px;
+      box-shadow: var(--shadow-card);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .prefs-popover.open { display: flex; }
+    .prefs-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .prefs-row label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+    .prefs-row .ctrl-select {
+      width: 100%;
+      height: 28px;
+      font-size: 12px;
+    }
+
+    /* 顶栏 3 合 1 操作菜单（支持悬停 + 点击弹出：历史 / 连接断开 / 配置） */
+    .action-menu-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .action-menu-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 26px;
+      padding: 0 7px;
+      border-radius: var(--radius-btn);
+      border: var(--border-strong);
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .action-menu-btn:hover,
+    .action-menu-wrap.open .action-menu-btn {
+      background: var(--bg-hover);
+      border-color: var(--accent);
+    }
+    .action-menu-btn svg { width: 14px; height: 14px; }
+    .action-menu-pop {
+      position: absolute;
+      top: 100%;
+      right: 0;
+      padding-top: 6px;
+      z-index: 170;
+      display: none;
+    }
+    .action-menu-wrap.open .action-menu-pop { display: block; }
+    @media (hover: hover) {
+      .action-menu-wrap:hover .action-menu-pop { display: block; }
+    }
+    .action-menu-card {
+      min-width: 138px;
+      padding: 4px;
+      background: var(--bg-surface);
+      border: var(--border-strong);
+      border-radius: 8px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .action-menu-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+      height: 28px;
+      padding: 0 9px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 12px;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .action-menu-item:hover { background: var(--bg-subtle); }
+    .action-menu-item.is-danger { color: var(--danger); }
+    .action-menu-item.is-danger:hover { background: var(--danger-soft); }
+    .action-menu-item.is-primary { color: var(--accent); font-weight: 600; }
+    .action-menu-item svg { width: 13px; height: 13px; flex-shrink: 0; }
+
+    /* 状态条内联 AI 引擎下拉框 */
+    .status-engine-select {
+      height: 22px;
+      padding: 0 4px;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .status-engine-select:hover,
+    .status-engine-select:focus {
+      background: var(--bg-subtle);
+      border-color: var(--accent);
     }
 
     /* 单行紧凑状态指标条 30px */
@@ -2162,13 +2288,12 @@
 
     /* ==================== 手机端（<= 640px） ==================== */
     @media (max-width: 640px) {
-      .topbar { padding: 0 8px; gap: 5px; height: 38px; }
-      .topbar h1 { font-size: 14px; }
+      .topbar { padding: 0 8px; gap: 4px; height: 38px; }
+      .topbar h1 { font-size: 13.5px; }
       .brand-badge { width: 22px; height: 22px; }
       .topbar-actions { gap: 4px; }
       .topbar-actions .btn-sm { padding: 0 6px; font-size: 11.5px; }
-      #themeSelect { max-width: 92px; padding: 0 4px; font-size: 11.5px; }
-      #langSelect { max-width: 72px; padding: 0 4px; font-size: 11.5px; }
+      #selFormat { max-width: 68px; padding: 0 4px; font-size: 11.5px; }
       .status-strip { padding: 0 8px; }
       .metric-item { padding: 2px 7px; font-size: 11.5px; }
       .chat-feed { padding: 10px 8px 12px; gap: 10px; }
@@ -2207,26 +2332,54 @@
         <h1 data-i18n="app.title">秦岭 MCP 移动控制台</h1>
       </div>
       <div class="topbar-actions">
-        <select id="themeSelect" class="ctrl-select" aria-label="Theme" data-i18n-title="theme.title" title="界面风格" style="height:26px;">
-          <optgroup data-i18n-label="theme.groupDark" label="暗色与科幻">
-            <option value="precision-dark" data-i18n="theme.precision-dark">精密暗黑</option>
-            <option value="ocean-slate" data-i18n="theme.ocean-slate">深海工业蓝</option>
-            <option value="nord-dark" data-i18n="theme.nord-dark">北欧极夜</option>
-            <option value="industrial-amber" data-i18n="theme.industrial-amber">碳黑琥珀</option>
-            <option value="sci-fi-cyan" data-i18n="theme.sci-fi-cyan">科幻 · 电光青</option>
-            <option value="sci-fi-purple" data-i18n="theme.sci-fi-purple">科幻 · 赛博紫</option>
-            <option value="sci-fi-matrix" data-i18n="theme.sci-fi-matrix">科幻 · 矩阵绿</option>
-            <option value="glassmorphism" data-i18n="theme.glassmorphism">毛玻璃拟态</option>
-          </optgroup>
-          <optgroup data-i18n-label="theme.groupLight" label="浅色与日间">
-            <option value="arctic-frost" data-i18n="theme.arctic-frost">极地冰蓝</option>
-            <option value="slate-daylight" data-i18n="theme.slate-daylight">冷灰工程</option>
-            <option value="minimalist-light" data-i18n="theme.minimalist-light">极简明亮</option>
-            <option value="warm-paper" data-i18n="theme.warm-paper">护眼暖纸</option>
-            <option value="bento-grid" data-i18n="theme.bento-grid">便当盒网格</option>
-            <option value="editorial" data-i18n="theme.editorial">编辑杂志</option>
-          </optgroup>
+        <select id="selFormat" class="ctrl-select" style="height:26px;font-size:12px;" data-i18n-title="fmt.title" title="输出格式" aria-label="Output format">
+          <option value="html">HTML</option>
+          <option value="pdf">PDF</option>
+          <option value="docx">Word</option>
+          <option value="none" data-i18n="fmt.none">仅文字</option>
         </select>
+        <button id="btnPrefsMenu" class="icon-btn" type="button" data-i18n-title="prefs.title" title="风格与语言" aria-label="Theme and Language" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <line x1="3.6" y1="9" x2="20.4" y2="9"></line>
+            <line x1="3.6" y1="15" x2="20.4" y2="15"></line>
+            <path d="M11.5 3a17 17 0 0 0 0 18"></path>
+            <path d="M12.5 3a17 17 0 0 1 0 18"></path>
+          </svg>
+        </button>
+        <div class="prefs-popover" id="prefsPopover" role="dialog" aria-label="Theme and Language">
+          <div class="prefs-row">
+            <label for="themeSelect" data-i18n="theme.title">界面风格</label>
+            <select id="themeSelect" class="ctrl-select" aria-label="Theme">
+              <optgroup data-i18n-label="theme.groupDark" label="暗色与科幻">
+                <option value="precision-dark" data-i18n="theme.precision-dark">精密暗黑</option>
+                <option value="ocean-slate" data-i18n="theme.ocean-slate">深海工业蓝</option>
+                <option value="nord-dark" data-i18n="theme.nord-dark">北欧极夜</option>
+                <option value="industrial-amber" data-i18n="theme.industrial-amber">碳黑琥珀</option>
+                <option value="sci-fi-cyan" data-i18n="theme.sci-fi-cyan">科幻 · 电光青</option>
+                <option value="sci-fi-purple" data-i18n="theme.sci-fi-purple">科幻 · 赛博紫</option>
+                <option value="sci-fi-matrix" data-i18n="theme.sci-fi-matrix">科幻 · 矩阵绿</option>
+                <option value="glassmorphism" data-i18n="theme.glassmorphism">毛玻璃拟态</option>
+              </optgroup>
+              <optgroup data-i18n-label="theme.groupLight" label="浅色与日间">
+                <option value="arctic-frost" data-i18n="theme.arctic-frost">极地冰蓝</option>
+                <option value="slate-daylight" data-i18n="theme.slate-daylight">冷灰工程</option>
+                <option value="minimalist-light" data-i18n="theme.minimalist-light">极简明亮</option>
+                <option value="warm-paper" data-i18n="theme.warm-paper">护眼暖纸</option>
+                <option value="bento-grid" data-i18n="theme.bento-grid">便当盒网格</option>
+                <option value="editorial" data-i18n="theme.editorial">编辑杂志</option>
+              </optgroup>
+            </select>
+          </div>
+          <div class="prefs-row">
+            <label for="langSelect" data-i18n="prefs.lang">语言</label>
+            <select id="langSelect" class="ctrl-select" aria-label="Language">
+              <option value="zh-CN">中文</option>
+              <option value="en-US">English</option>
+              <option value="ru-RU">Русский</option>
+            </select>
+          </div>
+        </div>
         <button id="btnFullscreen" class="icon-btn" type="button" data-i18n-title="btn.fullscreen" title="全屏" aria-label="Toggle Fullscreen" aria-pressed="false">
           <svg id="icoFsEnter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="15 3 21 3 21 9"></polyline>
@@ -2241,14 +2394,41 @@
             <line x1="3" y1="21" x2="10" y2="14"></line>
           </svg>
         </button>
-        <select id="langSelect" class="ctrl-select" aria-label="Language" style="height:26px;">
-          <option value="zh-CN">中文</option>
-          <option value="en-US">English</option>
-          <option value="ru-RU">Русский</option>
-        </select>
-        <button id="btnHistory" class="btn btn-sm" type="button" data-i18n="btn.history">历史</button>
-        <button id="btnToggleConn" class="btn btn-sm" type="button" data-i18n="btn.connect">连接</button>
-        <button id="btnOpenCfg" class="btn btn-sm" type="button" data-i18n="btn.config">配置</button>
+        <div class="action-menu-wrap" id="actionMenuWrap">
+          <button id="btnActionMenu" class="action-menu-btn" type="button" data-i18n-title="menu.actions" title="操作菜单" aria-haspopup="menu" aria-expanded="false">
+            <span class="dot dot-muted" id="dotMenuConn"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="7" x2="20" y2="7"></line>
+              <line x1="4" y1="12" x2="20" y2="12"></line>
+              <line x1="4" y1="17" x2="20" y2="17"></line>
+            </svg>
+          </button>
+          <div class="action-menu-pop" role="menu">
+            <div class="action-menu-card">
+              <button id="btnHistory" class="action-menu-item" type="button" role="menuitem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <polyline points="12 7 12 12 15 15"></polyline>
+                </svg>
+                <span data-i18n="btn.history">历史</span>
+              </button>
+              <button id="btnToggleConn" class="action-menu-item is-primary" type="button" role="menuitem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+                  <line x1="12" y1="2" x2="12" y2="12"></line>
+                </svg>
+                <span id="txtToggleConn" data-i18n="btn.connect">连接</span>
+              </button>
+              <button id="btnOpenCfg" class="action-menu-item" type="button" role="menuitem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3"></circle>
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                </svg>
+                <span data-i18n="btn.config">配置</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -2274,7 +2454,11 @@
       </div>
       <div class="metric-item">
         <span class="metric-label">AI</span>
-        <span class="metric-val" id="valAi">—</span>
+        <select id="selEngine" class="status-engine-select" data-i18n-title="engine.title" title="Agent 引擎" aria-label="Agent engine">
+          <option value="deepseek">DeepSeek</option>
+          <option value="antigravity">Antigravity</option>
+        </select>
+        <span class="metric-val" id="valAi" style="display:none;">—</span>
       </div>
       <div class="metric-item">
         <span class="metric-label">RTT</span>
@@ -2401,7 +2585,7 @@
           <div class="queue-list" id="queueList"></div>
         </div>
         <div class="toast-bar" id="toastBar"></div>
-        <div class="quick-bar">
+        <div class="quick-bar" id="quickBar">
           <div class="quick-chips">
             <button class="chip chip-reset" type="button" data-cmd="/新对话" data-i18n="chip.reset">/新对话</button>
             <button class="chip" type="button" data-cmd="/巡检" data-i18n="chip.health">/巡检</button>
@@ -2409,18 +2593,6 @@
             <button class="chip" type="button" data-cmd="/服务" data-i18n="chip.services">/服务</button>
             <button class="chip" type="button" data-cmd="/工具" data-i18n="chip.tools">/工具</button>
             <button class="chip" type="button" data-cmd="/帮助" data-i18n="chip.help">/帮助</button>
-          </div>
-          <div class="quick-controls">
-            <select id="selEngine" class="ctrl-select" style="height:24px;font-size:12px;" data-i18n-title="engine.title" title="Agent 引擎" aria-label="Agent engine">
-              <option value="deepseek">DeepSeek</option>
-              <option value="antigravity">Antigravity</option>
-            </select>
-            <select id="selFormat" class="ctrl-select" style="height:24px;font-size:12px;" aria-label="Output format">
-              <option value="html">HTML</option>
-              <option value="pdf">PDF</option>
-              <option value="docx">Word</option>
-              <option value="none" data-i18n="fmt.none">仅文字</option>
-            </select>
           </div>
         </div>
         <div class="input-row">
@@ -2646,6 +2818,10 @@
         "btn.exitFullscreen": "退出全屏",
         "btn.resultFullscreen": "结果全屏",
         "theme.title": "界面风格",
+        "prefs.title": "风格与语言",
+        "prefs.lang": "语言",
+        "fmt.title": "输出格式",
+        "menu.actions": "操作菜单",
         "theme.groupDark": "暗色与科幻",
         "theme.groupLight": "浅色与日间",
         "theme.precision-dark": "精密暗黑",
@@ -2782,6 +2958,10 @@
         "btn.exitFullscreen": "Exit Fullscreen",
         "btn.resultFullscreen": "Fullscreen Result",
         "theme.title": "UI Theme",
+        "prefs.title": "Theme & Language",
+        "prefs.lang": "Language",
+        "fmt.title": "Output Format",
+        "menu.actions": "Actions",
         "theme.groupDark": "Dark & Sci-Fi",
         "theme.groupLight": "Light & Daylight",
         "theme.precision-dark": "Precision Dark",
@@ -2918,6 +3098,10 @@
         "btn.exitFullscreen": "Выйти из полного экрана",
         "btn.resultFullscreen": "Отчёт на весь экран",
         "theme.title": "Стиль интерфейса",
+        "prefs.title": "Стиль и язык",
+        "prefs.lang": "Язык",
+        "fmt.title": "Формат вывода",
+        "menu.actions": "Меню действий",
         "theme.groupDark": "Тёмные и Sci-Fi",
         "theme.groupLight": "Светлые и дневные",
         "theme.precision-dark": "Точный тёмный",
@@ -3888,26 +4072,27 @@
 
       document.getElementById("valDevice").textContent = state.cfg.deviceId || "—";
       document.getElementById("valClient").textContent = state.cfg.clientId || "—";
-      const engLabel = (eng) => (eng === "deepseek" ? "DeepSeek" : (eng === "antigravity" ? "Antigravity" : eng));
-      let aiText = "—";
-      if (state.pcLlmReady === true) {
-        if (Array.isArray(state.pcAvailableEngines) && state.pcAvailableEngines.length > 0) {
-          aiText = state.pcAvailableEngines.map(engLabel).join(" / ");
-        } else {
-          aiText = t("state.ready");
-        }
-      } else if (state.pcLlmReady === false) {
-        aiText = t("state.slash");
+      const valAiEl = document.getElementById("valAi");
+      const selEngEl = document.getElementById("selEngine");
+      if (state.pcLlmReady === false) {
+        if (selEngEl) selEngEl.style.display = "none";
+        if (valAiEl) { valAiEl.style.display = "inline"; valAiEl.textContent = t("state.slash"); }
+      } else {
+        if (selEngEl) selEngEl.style.display = "inline-block";
+        if (valAiEl) valAiEl.style.display = "none";
       }
-      document.getElementById("valAi").textContent = aiText;
+      const dotMenuConn = document.getElementById("dotMenuConn");
+      if (dotMenuConn) dotMenuConn.className = "dot " + bc;
       document.getElementById("valRtt").textContent = state.lastRttMs !== null ? `${state.lastRttMs} ms` : "—";
     }
 
     function updateConnButton() {
       const btn = document.getElementById("btnToggleConn");
+      const txt = document.getElementById("txtToggleConn");
       const active = state.brokerState !== "idle";
-      btn.textContent = active ? t("btn.disconnect") : t("btn.connect");
-      btn.className = active ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary";
+      if (txt) txt.textContent = active ? t("btn.disconnect") : t("btn.connect");
+      else if (btn) btn.textContent = active ? t("btn.disconnect") : t("btn.connect");
+      if (btn) btn.className = active ? "action-menu-item is-danger" : "action-menu-item is-primary";
     }
 
     function scrollFeedBottom() {
@@ -4299,7 +4484,10 @@
           // 仅当用户从未手工切过引擎时，默认对齐电脑端上报的默认引擎
           if (!localStorage.getItem(STORAGE_KEY_ENGINE) && (state.pcDefaultEngine === "deepseek" || state.pcDefaultEngine === "antigravity")) {
             const selEngEl = document.getElementById("selEngine");
-            if (selEngEl) selEngEl.value = state.pcDefaultEngine;
+            if (selEngEl) {
+              selEngEl.value = state.pcDefaultEngine;
+              syncMobileOptsLabel();
+            }
           }
           renderStatusStrip();
           if (state.pcState === "online") {
@@ -4549,6 +4737,7 @@
         selFmtEl.value = item.outputFormat;
         localStorage.setItem(STORAGE_KEY_FMT, item.outputFormat);
       }
+      syncMobileOptsLabel();
       if (inputEl) {
         const existing = inputEl.value.trim();
         inputEl.value = existing ? `${item.text}\n${existing}` : item.text;
@@ -6118,23 +6307,79 @@
       applyI18n();
     });
 
+    function setPrefsMenuOpen(open) {
+      const pop = document.getElementById("prefsPopover");
+      const btn = document.getElementById("btnPrefsMenu");
+      if (!pop || !btn) return;
+      pop.classList.toggle("open", Boolean(open));
+      btn.classList.toggle("is-active", Boolean(open));
+      btn.setAttribute("aria-expanded", String(Boolean(open)));
+    }
+
+    const btnPrefsMenu = document.getElementById("btnPrefsMenu");
+    const prefsPopover = document.getElementById("prefsPopover");
+    if (btnPrefsMenu && prefsPopover) {
+      btnPrefsMenu.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setPrefsMenuOpen(!prefsPopover.classList.contains("open"));
+      });
+      prefsPopover.addEventListener("click", (e) => e.stopPropagation());
+      document.addEventListener("click", () => setPrefsMenuOpen(false));
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") setPrefsMenuOpen(false);
+      });
+    }
+
+    function syncMobileOptsLabel() {}
+
     const selEngine = document.getElementById("selEngine");
     if (selEngine) {
       const savedEng = localStorage.getItem(STORAGE_KEY_ENGINE);
       selEngine.value = (savedEng === "antigravity" || savedEng === "deepseek") ? savedEng : "deepseek";
-      selEngine.addEventListener("change", (e) => localStorage.setItem(STORAGE_KEY_ENGINE, e.target.value));
+      selEngine.addEventListener("change", (e) => {
+        localStorage.setItem(STORAGE_KEY_ENGINE, e.target.value);
+      });
     }
 
     const selFmt = document.getElementById("selFormat");
     selFmt.value = localStorage.getItem(STORAGE_KEY_FMT) || "html";
-    selFmt.addEventListener("change", (e) => localStorage.setItem(STORAGE_KEY_FMT, e.target.value));
+    selFmt.addEventListener("change", (e) => {
+      localStorage.setItem(STORAGE_KEY_FMT, e.target.value);
+    });
+
+    function setActionMenuOpen(open) {
+      const wrap = document.getElementById("actionMenuWrap");
+      const btn = document.getElementById("btnActionMenu");
+      if (!wrap || !btn) return;
+      wrap.classList.toggle("open", Boolean(open));
+      btn.setAttribute("aria-expanded", String(Boolean(open)));
+    }
+
+    const actionMenuWrap = document.getElementById("actionMenuWrap");
+    const btnActionMenu = document.getElementById("btnActionMenu");
+    if (actionMenuWrap && btnActionMenu) {
+      btnActionMenu.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setPrefsMenuOpen(false);
+        setActionMenuOpen(!actionMenuWrap.classList.contains("open"));
+      });
+      actionMenuWrap.addEventListener("click", (e) => e.stopPropagation());
+      document.addEventListener("click", () => setActionMenuOpen(false));
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") setActionMenuOpen(false);
+      });
+    }
 
     document.getElementById("btnToggleConn").addEventListener("click", () => {
+      setActionMenuOpen(false);
       if (state.brokerState === "idle") connectBroker();
       else disconnectBroker();
     });
 
-    document.getElementById("btnOpenCfg").addEventListener("click", openConfigModal);
+    document.getElementById("btnOpenCfg").addEventListener("click", () => {
+      setActionMenuOpen(false);
+      openConfigModal();
+    });
     document.getElementById("btnCloseCfg").addEventListener("click", () => document.getElementById("cfgModal").classList.remove("open"));
     document.getElementById("btnCancelCfg").addEventListener("click", () => document.getElementById("cfgModal").classList.remove("open"));
 
@@ -6324,6 +6569,7 @@
     });
 
     document.getElementById("btnHistory").addEventListener("click", () => {
+      setActionMenuOpen(false);
       document.getElementById("historyModal").classList.add("open");
       renderHistoryTable();
     });
