@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Qinling MCP Mobile Console</title>
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';document.head.appendChild(s);"></script>
+  <script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';document.head.appendChild(s);"></script>
   <style>
     :root,
     [data-theme="precision-dark"] {
@@ -2330,6 +2331,9 @@
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .row-gap { display: flex; align-items: center; gap: 6px; }
     .err-text { font-size: 12px; color: var(--danger); min-height: 16px; }
+    .qr-box { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; background: var(--bg-canvas); border: var(--border); border-radius: 9px; }
+    .qr-canvas-wrap { padding: 8px; background: #FFFFFF; border-radius: 7px; line-height: 0; }
+    .qr-canvas-wrap svg { display: block; width: 184px; height: 184px; }
 
     .hist-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .hist-toolbar .ctrl-input { flex: 1; min-width: 140px; }
@@ -2875,6 +2879,9 @@
         <button id="btnCloseScreenBind" class="btn btn-sm" type="button">×</button>
       </div>
       <div class="modal-body">
+        <div class="qr-box">
+          <div class="qr-canvas-wrap" id="scrBindQrWrap"></div>
+        </div>
         <div class="field">
           <label data-i18n="screen.boundClient">当前绑定手机 Client ID</label>
           <div class="row-gap">
@@ -2899,13 +2906,22 @@
             </select>
           </div>
         </div>
-        <div class="field">
-          <label for="scrBindView" data-i18n="screen.defaultView">默认视图</label>
-          <select id="scrBindView" class="ctrl-select">
-            <option value="split" data-i18n="screen.viewSplit">分屏（日志 + 结果）</option>
-            <option value="result" data-i18n="screen.viewResult">仅结果大屏</option>
-            <option value="log" data-i18n="screen.viewLog">仅过程日志</option>
-          </select>
+        <div class="grid-2">
+          <div class="field">
+            <label for="scrBindView" data-i18n="screen.defaultView">默认视图</label>
+            <select id="scrBindView" class="ctrl-select">
+              <option value="split" data-i18n="screen.viewSplit">分屏（日志 + 结果）</option>
+              <option value="result" data-i18n="screen.viewResult">仅结果大屏</option>
+              <option value="log" data-i18n="screen.viewLog">仅过程日志</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="scrBindFs" data-i18n="btn.fullscreen">自动全屏</label>
+            <select id="scrBindFs" class="ctrl-select">
+              <option value="1">ON</option>
+              <option value="0">OFF</option>
+            </select>
+          </div>
         </div>
         <div class="field">
           <label for="scrBindUrl" data-i18n="screen.directUrl">大屏直达链接</label>
@@ -6930,37 +6946,59 @@
       const cid = state.cfg.clientId || "";
       const cidEl = document.getElementById("scrBindClientId");
       if (cidEl) cidEl.value = cid;
+      const qrWrap = document.getElementById("scrBindQrWrap");
       if (!isCfgValid(state.cfg)) {
         document.getElementById("scrBindUrl").value = "";
         document.getElementById("scrBindToken").value = "";
+        if (qrWrap) qrWrap.innerHTML = "";
         return;
       }
       // 从主 APP_SECRET 派生该手机专属的只读投屏密钥（绝不向大屏暴露主密钥）
       const readSecret = await hmacSha256Hex(state.cfg.secret, `screen:${cid}`);
+      const autoFs = (document.getElementById("scrBindFs")?.value || "1") === "1";
+      const label = (document.getElementById("scrBindName")?.value || "").trim();
+      const slot = document.getElementById("scrBindSlot")?.value || "1";
+      const view = document.getElementById("scrBindView")?.value || "split";
       const payload = {
-        v: 1,
-        url: state.cfg.url,
-        prefix: state.cfg.prefix || "ctrl",
-        deviceId: state.cfg.deviceId || "pc01",
-        targetClientId: cid,
-        username: state.cfg.username,
-        password: state.cfg.password,
-        readSecret,
-        label: (document.getElementById("scrBindName")?.value || "").trim(),
-        slot: document.getElementById("scrBindSlot")?.value || "1",
-        view: document.getElementById("scrBindView")?.value || "split"
+        u: state.cfg.url,
+        p: state.cfg.prefix || "ctrl",
+        d: state.cfg.deviceId || "pc01",
+        t: cid,
+        un: state.cfg.username,
+        pw: state.cfg.password,
+        rs: readSecret,
+        sl: slot,
+        vw: view,
+        fs: autoFs ? 1 : 0
       };
+      if (label) payload.lb = label;
       const bytes = new TextEncoder().encode(JSON.stringify(payload));
       let bin = "";
       bytes.forEach((b) => { bin += String.fromCharCode(b); });
       const token = btoa(bin);
       document.getElementById("scrBindToken").value = token;
 
-      const baseUrl = window.location.href.split("#")[0].split("?")[0];
-      const screenUrl = /\/[^/]*\.html?$/i.test(baseUrl)
-        ? baseUrl.replace(/\/[^/]*\.html?$/i, "/screen.html")
-        : (baseUrl.replace(/\/?$/, "/") + "screen.html");
-      document.getElementById("scrBindUrl").value = `${screenUrl}#bind=${encodeURIComponent(token)}`;
+      let screenBase = "https://jimgreen.github.io/qlz_ctrl/screen.html";
+      if (/^https?:$/i.test(window.location.protocol)) {
+        const baseUrl = window.location.href.split("#")[0].split("?")[0];
+        screenBase = /\/[^/]*\.html?$/i.test(baseUrl)
+          ? baseUrl.replace(/\/[^/]*\.html?$/i, "/screen.html")
+          : (baseUrl.replace(/\/?$/, "/") + "screen.html");
+      }
+      const query = `?client_id=${encodeURIComponent(cid)}${autoFs ? "&fs=1" : ""}`;
+      const fullUrl = `${screenBase}${query}#bind=${encodeURIComponent(token)}`;
+      document.getElementById("scrBindUrl").value = fullUrl;
+
+      if (qrWrap && typeof window.qrcode === "function") {
+        try {
+          const qr = window.qrcode(0, "L");
+          qr.addData(fullUrl);
+          qr.make();
+          qrWrap.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+        } catch {
+          qrWrap.innerHTML = "";
+        }
+      }
     }
 
     document.getElementById("btnBindScreen").addEventListener("click", async () => {
@@ -6979,7 +7017,7 @@
     document.getElementById("btnDoneScreenBind").addEventListener("click", () => {
       document.getElementById("screenBindModal").classList.remove("open");
     });
-    ["scrBindName", "scrBindSlot", "scrBindView"].forEach((id) => {
+    ["scrBindName", "scrBindSlot", "scrBindView", "scrBindFs"].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener("input", refreshScreenBindPreview);

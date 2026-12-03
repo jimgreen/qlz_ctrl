@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#0B0F19" />
   <title>Qinling MCP Screen</title>
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';document.head.appendChild(s);"></script>
+  <script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';document.head.appendChild(s);"></script>
   <style>
     :root,
     [data-theme="precision-dark"] {
@@ -635,6 +636,33 @@
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .err-text { font-size: 12px; color: var(--danger); min-height: 16px; }
 
+    /* 二维码卡片与沉浸式自动全屏 */
+    .qr-box {
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+      padding: 12px; background: var(--bg-canvas); border: var(--border); border-radius: 10px;
+    }
+    .qr-canvas-wrap {
+      padding: 10px; background: #FFFFFF; border-radius: 8px; line-height: 0;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+    }
+    .qr-canvas-wrap canvas, .qr-canvas-wrap svg { display: block; width: 224px; height: 224px; }
+    .qr-cid-pill {
+      font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+      padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+    }
+    body.is-immersive-fs .topbar,
+    body.is-immersive-fs .status-strip { display: none !important; }
+    .immersive-exit-btn {
+      position: fixed; top: 8px; right: 8px; z-index: 280;
+      width: 30px; height: 30px; border-radius: 999px;
+      border: var(--border-strong); background: color-mix(in srgb, var(--bg-surface) 78%, transparent);
+      color: var(--text-primary); display: none; align-items: center; justify-content: center;
+      cursor: pointer; opacity: 0.45; transition: opacity 150ms ease, background 150ms ease;
+    }
+    .immersive-exit-btn:hover { opacity: 1; background: var(--bg-surface); border-color: var(--accent); }
+    body.is-immersive-fs .immersive-exit-btn { display: inline-flex; }
+    .immersive-exit-btn svg { width: 14px; height: 14px; }
+
     @media (max-width: 900px) {
       .view-btn-split { display: none; }
       .stage.mode-split #paneLogWrap, .stage.mode-split #splitResizer { display: none; }
@@ -672,6 +700,16 @@
           <button id="btnViewResult" class="view-btn" type="button" data-view="result" data-i18n="view.result">结果</button>
           <button id="btnViewLog" class="view-btn" type="button" data-view="log" data-i18n="view.log">日志</button>
         </div>
+        <button id="btnShareQr" class="icon-btn" type="button" data-i18n-title="btn.shareQr" title="扫码投屏 / 下载大屏" aria-label="QR Code">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <path d="M14 14h3v3h-3z"></path>
+            <path d="M20 14v3h-3"></path>
+            <path d="M14 20h7"></path>
+          </svg>
+        </button>
         <button id="btnFollowLive" class="icon-btn is-active" type="button" data-i18n-title="btn.followLive" title="自动跟随最新结果" aria-pressed="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
@@ -899,6 +937,45 @@
   </div>
 
   <div class="toast-bar" id="toastBar"></div>
+  <button id="btnExitImmersive" class="immersive-exit-btn" type="button" data-i18n-title="btn.exitFullscreen" title="退出全屏" aria-label="Exit Fullscreen">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polyline points="4 14 10 14 10 20"></polyline>
+      <polyline points="20 10 14 10 14 4"></polyline>
+      <line x1="14" y1="10" x2="21" y2="3"></line>
+      <line x1="3" y1="21" x2="10" y2="14"></line>
+    </svg>
+  </button>
+
+  <!-- 扫码投屏 / 下载大屏二维码弹窗 -->
+  <div class="modal-mask" id="qrModal" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 data-i18n="modal.qrTitle">扫码打开大屏（自动全屏）</h3>
+        <button id="btnCloseQr" class="btn btn-sm" type="button">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="qr-box">
+          <div class="qr-canvas-wrap" id="qrCanvasWrap"></div>
+          <span class="qr-cid-pill" id="qrCidPill">client_id: —</span>
+        </div>
+        <div class="field">
+          <label for="qrBaseUrl" data-i18n="label.qrBaseUrl">大屏访问基址 (HTTPS)</label>
+          <input id="qrBaseUrl" class="ctrl-input mono" type="text" placeholder="https://jimgreen.github.io/qlz_ctrl/screen.html" />
+        </div>
+        <div class="field">
+          <label for="qrFullUrl" data-i18n="label.qrFullUrl">扫码直达链接</label>
+          <div class="row-gap">
+            <input id="qrFullUrl" class="ctrl-input mono" style="flex:1;" type="text" readonly />
+            <button id="btnCopyQrUrl" class="btn btn-primary" type="button" data-i18n="btn.copy">复制</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot modal-foot-split">
+        <button id="btnDownloadBoundHtml" class="btn" type="button" data-i18n="btn.downloadScreen">下载离线 screen.html</button>
+        <button id="btnDoneQr" class="btn" type="button" data-i18n="btn.cancel">关闭</button>
+      </div>
+    </div>
+  </div>
 
   <!-- 左侧本地历史右键菜单（严格仅删除本屏本地记录） -->
   <div class="ctx-menu" id="sbContextMenu" role="menu">
@@ -1018,7 +1095,10 @@
         "confirm.deleteFiltered": "仅删除本屏本地筛选出的 {n} 条历史？（不影响手机与后台）",
         "confirm.clearLocal": "清空本屏本地全部历史与报告缓存？（不影响手机、其他屏及电脑后台）",
         "confirm.resetBind": "清除本屏绑定配置？",
-        "btn.followLive": "自动跟随最新结果", "btn.fullscreen": "全屏", "btn.exitFullscreen": "退出全屏",
+        "btn.followLive": "自动跟随最新结果", "btn.shareQr": "扫码打开 / 下载大屏", "btn.fullscreen": "全屏", "btn.exitFullscreen": "退出全屏",
+        "btn.downloadScreen": "下载离线 screen.html", "modal.qrTitle": "扫码打开大屏（自动全屏）",
+        "label.qrBaseUrl": "大屏访问基址 (HTTPS)", "label.qrFullUrl": "扫码直达链接",
+        "err.qrLib": "二维码库未加载", "tip.tapFullscreen": "已进入满屏，轻触任意处切换系统全屏",
         "btn.resultFullscreen": "结果全屏", "btn.connect": "连接", "btn.disconnect": "断开", "btn.bindCfg": "绑定配置",
         "btn.view": "查看", "btn.viewSource": "原文", "btn.viewRender": "网页", "btn.open": "新窗口",
         "btn.download": "下载", "btn.fetch": "拉取", "btn.copy": "复制", "btn.copied": "已复制",
@@ -1057,7 +1137,10 @@
         "confirm.deleteFiltered": "Delete {n} filtered entries from this screen's local cache only?",
         "confirm.clearLocal": "Clear all local history on this screen? (Phone, other screens & PC unaffected)",
         "confirm.resetBind": "Clear binding config on this screen?",
-        "btn.followLive": "Auto-follow latest", "btn.fullscreen": "Fullscreen", "btn.exitFullscreen": "Exit Fullscreen",
+        "btn.followLive": "Auto-follow latest", "btn.shareQr": "QR Code / Download Screen", "btn.fullscreen": "Fullscreen", "btn.exitFullscreen": "Exit Fullscreen",
+        "btn.downloadScreen": "Download Offline screen.html", "modal.qrTitle": "Scan to Open Screen (Fullscreen)",
+        "label.qrBaseUrl": "Screen Base URL (HTTPS)", "label.qrFullUrl": "Direct Scan URL",
+        "err.qrLib": "QR library not loaded", "tip.tapFullscreen": "Fullscreen active; tap anywhere for native fullscreen",
         "btn.resultFullscreen": "Fullscreen Result", "btn.connect": "Connect", "btn.disconnect": "Disconnect", "btn.bindCfg": "Binding Config",
         "btn.view": "View", "btn.viewSource": "Source", "btn.viewRender": "Render", "btn.open": "New Tab",
         "btn.download": "Download", "btn.fetch": "Fetch", "btn.copy": "Copy", "btn.copied": "Copied",
@@ -1096,7 +1179,10 @@
         "confirm.deleteFiltered": "Удалить {n} записей только из кэша этого экрана?",
         "confirm.clearLocal": "Очистить локальную историю этого экрана? (Телефон и ПК не затронуты)",
         "confirm.resetBind": "Сбросить привязку экрана?",
-        "btn.followLive": "Следовать за новым", "btn.fullscreen": "Полный экран", "btn.exitFullscreen": "Выйти",
+        "btn.followLive": "Следовать за новым", "btn.shareQr": "QR-код / Скачать экран", "btn.fullscreen": "Полный экран", "btn.exitFullscreen": "Выйти",
+        "btn.downloadScreen": "Скачать оффлайн screen.html", "modal.qrTitle": "QR-код экрана (Полный экран)",
+        "label.qrBaseUrl": "Базовый URL (HTTPS)", "label.qrFullUrl": "Прямая ссылка QR",
+        "err.qrLib": "Библиотека QR не загружена", "tip.tapFullscreen": "Полноэкранный режим активен",
         "btn.resultFullscreen": "Отчёт на весь экран", "btn.connect": "Подкл.", "btn.disconnect": "Откл.", "btn.bindCfg": "Привязка",
         "btn.view": "Открыть", "btn.viewSource": "Текст", "btn.viewRender": "Страница", "btn.open": "Вкладка",
         "btn.download": "Скачать", "btn.fetch": "Загрузить", "btn.copy": "Копия", "btn.copied": "Готово",
@@ -1232,22 +1318,49 @@
       return JSON.parse(new TextDecoder().decode(bytes));
     }
 
+    function normalizeBindPayload(obj) {
+      if (!obj || typeof obj !== "object") return null;
+      return {
+        url: obj.url || obj.u || "",
+        prefix: obj.prefix || obj.p || "ctrl",
+        deviceId: sanitizeId(obj.deviceId || obj.d) || "pc01",
+        targetClientId: sanitizeId(obj.targetClientId || obj.client_id || obj.t) || "",
+        username: obj.username || obj.un || "",
+        password: obj.password || obj.pw || "",
+        readSecret: obj.readSecret || obj.rs || "",
+        label: obj.label || obj.lb || "",
+        slot: sanitizeId(obj.slot || obj.sl || "") || "",
+        view: obj.view || obj.vw || "",
+        fs: Boolean(obj.fs)
+      };
+    }
+
+    const DEFAULT_PUBLIC_SCREEN_URL = "https://jimgreen.github.io/qlz_ctrl/screen.html";
+    const STORAGE_KEY_PUBLIC_BASE = "rc_screen_public_base_v1";
+
     const urlParams = new URLSearchParams(window.location.search);
     let activeSlot = sanitizeId(urlParams.get("slot") || "") || "1";
+    const urlClientId = sanitizeId(urlParams.get("client_id") || "");
+    let requestAutoFullscreen = urlParams.get("fs") === "1" || urlParams.get("fullscreen") === "1";
 
-    // 若通过手机生成的 #bind=<base64> 直达链接打开，先提取其中的 slot 与绑定参数并立刻擦除地址栏 hash 防泄露
-    let initialHashBind = null;
+    // 支持：1) 离线预绑定注入 window.__PREBOUND_SCREEN__；2) 扫码直达链接 #bind=<base64>；3) URL ?client_id=...&fs=1
+    let initialHashBind = normalizeBindPayload(window.__PREBOUND_SCREEN__);
     if (window.location.hash && window.location.hash.startsWith("#bind=")) {
       try {
         const rawTok = decodeURIComponent(window.location.hash.slice(6));
-        const obj = decodeBase64Json(rawTok);
-        if (obj && typeof obj === "object") {
-          initialHashBind = obj;
-          if (obj.slot) activeSlot = sanitizeId(obj.slot) || activeSlot;
-        }
+        const parsed = normalizeBindPayload(decodeBase64Json(rawTok));
+        if (parsed) initialHashBind = parsed;
       } catch {}
+    }
+    if (initialHashBind) {
+      if (initialHashBind.slot) activeSlot = initialHashBind.slot;
+      if (initialHashBind.fs) requestAutoFullscreen = true;
+    }
+    if (window.location.hash && window.location.hash.startsWith("#bind=")) {
       try {
-        history.replaceState(null, "", window.location.pathname + window.location.search);
+        const keepCid = (initialHashBind && initialHashBind.targetClientId) || urlClientId;
+        const cleanQuery = keepCid ? `?client_id=${encodeURIComponent(keepCid)}` : window.location.search;
+        history.replaceState(null, "", window.location.pathname + cleanQuery);
       } catch {}
     }
 
@@ -1421,7 +1534,7 @@
         url: initialHashBind.url || state.cfg.url,
         prefix: initialHashBind.prefix || "ctrl",
         deviceId: sanitizeId(initialHashBind.deviceId) || "pc01",
-        targetClientId: sanitizeId(initialHashBind.targetClientId) || state.cfg.targetClientId,
+        targetClientId: sanitizeId(initialHashBind.targetClientId) || urlClientId || state.cfg.targetClientId,
         username: initialHashBind.username || state.cfg.username,
         password: initialHashBind.password || state.cfg.password,
         readSecret: initialHashBind.readSecret || state.cfg.readSecret,
@@ -1432,6 +1545,9 @@
         state.viewMode = initialHashBind.view;
         localStorage.setItem(STORAGE_KEY_VIEW, state.viewMode);
       }
+    } else if (urlClientId && urlClientId !== state.cfg.targetClientId) {
+      state.cfg.targetClientId = urlClientId;
+      localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(state.cfg));
     }
 
     function topics() {
@@ -2709,9 +2825,161 @@
     }
     function setActionMenuOpen(open) { document.getElementById("actionMenuWrap").classList.toggle("open", Boolean(open)); }
 
+    function getPublicScreenBaseUrl() {
+      const saved = (localStorage.getItem(STORAGE_KEY_PUBLIC_BASE) || "").trim();
+      if (saved && /^https?:\/\//i.test(saved)) return saved;
+      if (/^https?:$/i.test(window.location.protocol)) {
+        return window.location.href.split("#")[0].split("?")[0];
+      }
+      return DEFAULT_PUBLIC_SCREEN_URL;
+    }
+
+    function encodeCompactBindToken(autoFs = true) {
+      const compact = {
+        u: state.cfg.url,
+        p: state.cfg.prefix || "ctrl",
+        d: state.cfg.deviceId || "pc01",
+        t: state.cfg.targetClientId || "",
+        un: state.cfg.username,
+        pw: state.cfg.password,
+        rs: state.cfg.readSecret || "",
+        vw: state.viewMode || "result",
+        fs: autoFs ? 1 : 0
+      };
+      if (state.cfg.label) compact.lb = state.cfg.label;
+      const bytes = new TextEncoder().encode(JSON.stringify(compact));
+      let bin = "";
+      bytes.forEach((b) => { bin += String.fromCharCode(b); });
+      return btoa(bin);
+    }
+
+    function renderQrInto(container, text) {
+      if (!container) return;
+      container.innerHTML = "";
+      if (!text) return;
+      if (typeof window.qrcode !== "function") {
+        container.innerHTML = `<div style="width:224px;height:224px;display:flex;align-items:center;justify-content:center;color:#334155;font-size:12px;text-align:center;padding:12px;">${escapeHtml(t("err.qrLib"))}</div>`;
+        return;
+      }
+      try {
+        const qr = window.qrcode(0, "L");
+        qr.addData(text);
+        qr.make();
+        const svgTag = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+        container.innerHTML = svgTag;
+      } catch (err) {
+        container.innerHTML = `<div style="width:224px;height:224px;display:flex;align-items:center;justify-content:center;color:#DC2626;font-size:12px;text-align:center;padding:12px;">${escapeHtml(String(err))}</div>`;
+      }
+    }
+
+    function refreshQrModal() {
+      const baseInput = document.getElementById("qrBaseUrl");
+      const base = (baseInput?.value || "").trim() || getPublicScreenBaseUrl();
+      if (base && /^https?:\/\//i.test(base)) localStorage.setItem(STORAGE_KEY_PUBLIC_BASE, base);
+      const cid = state.cfg.targetClientId || "";
+      document.getElementById("qrCidPill").textContent = `client_id: ${cid || "—"}`;
+      if (!isCfgValid(state.cfg)) {
+        document.getElementById("qrFullUrl").value = "";
+        document.getElementById("qrCanvasWrap").innerHTML = "";
+        return;
+      }
+      const token = encodeCompactBindToken(true);
+      const cleanBase = base.split("#")[0].split("?")[0];
+      const fullUrl = `${cleanBase}?client_id=${encodeURIComponent(cid)}&fs=1#bind=${encodeURIComponent(token)}`;
+      document.getElementById("qrFullUrl").value = fullUrl;
+      renderQrInto(document.getElementById("qrCanvasWrap"), fullUrl);
+    }
+
+    function openQrModal() {
+      if (!isCfgValid(state.cfg)) { openBindModal(); return; }
+      const baseInput = document.getElementById("qrBaseUrl");
+      if (baseInput && !baseInput.value.trim()) baseInput.value = getPublicScreenBaseUrl();
+      document.getElementById("qrModal").classList.add("open");
+      refreshQrModal();
+    }
+
+    function downloadBoundScreenHtml() {
+      if (!isCfgValid(state.cfg)) { openBindModal(); return; }
+      const prebound = {
+        url: state.cfg.url,
+        prefix: state.cfg.prefix || "ctrl",
+        deviceId: state.cfg.deviceId || "pc01",
+        targetClientId: state.cfg.targetClientId,
+        username: state.cfg.username,
+        password: state.cfg.password,
+        readSecret: state.cfg.readSecret || "",
+        label: state.cfg.label || "",
+        view: state.viewMode || "result",
+        fs: 1
+      };
+      const injectScript = `<script>window.__PREBOUND_SCREEN__=${JSON.stringify(prebound).replace(/</g, "\\u003c")};<` + `/script>`;
+      const docClone = document.documentElement.cloneNode(true);
+      docClone.querySelectorAll(".modal-mask.open").forEach((el) => el.classList.remove("open"));
+      docClone.querySelector("body")?.classList.remove("is-immersive-fs");
+      const rawHtml = "<!DOCTYPE html>\n" + docClone.outerHTML.replace("<head>", "<head>\n  " + injectScript);
+      const fname = `screen_${sanitizeId(state.cfg.targetClientId) || "bound"}.html`;
+      downloadBlob(new Blob([rawHtml], { type: "text/html; charset=utf-8" }), fname);
+    }
+
+    let pendingGestureFs = null;
+
+    function enterImmersiveFullscreen(autoFromQr = false) {
+      document.body.classList.add("is-immersive-fs");
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req) {
+        try {
+          const p = req.call(el);
+          if (p && typeof p.catch === "function") {
+            p.catch(() => {
+              if (!autoFromQr) return;
+              // 移动端浏览器/微信拦截无手势原生全屏时：先保持沉浸式满屏，首次轻触自动补拉原生系统全屏
+              if (pendingGestureFs) document.removeEventListener("pointerdown", pendingGestureFs, true);
+              pendingGestureFs = () => {
+                document.removeEventListener("pointerdown", pendingGestureFs, true);
+                pendingGestureFs = null;
+                if (!document.body.classList.contains("is-immersive-fs")) return;
+                try {
+                  const r = el.requestFullscreen || el.webkitRequestFullscreen;
+                  if (r) { const q = r.call(el); if (q && q.catch) q.catch(() => {}); }
+                } catch {}
+              };
+              document.addEventListener("pointerdown", pendingGestureFs, { capture: true, once: true });
+              showToast(t("tip.tapFullscreen"), 2600, "ok");
+            });
+          }
+        } catch {}
+      }
+      syncFullscreenIcons();
+    }
+
+    async function exitAllFullscreen() {
+      document.body.classList.remove("is-immersive-fs");
+      if (pendingGestureFs) {
+        document.removeEventListener("pointerdown", pendingGestureFs, true);
+        pendingGestureFs = null;
+      }
+      const cur = document.fullscreenElement || document.webkitFullscreenElement || null;
+      if (cur) {
+        try {
+          if (document.exitFullscreen) await document.exitFullscreen();
+          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        } catch {}
+      }
+      syncFullscreenIcons();
+    }
+
     async function toggleFullscreen(targetEl) {
       const target = targetEl || document.documentElement;
       const cur = document.fullscreenElement || document.webkitFullscreenElement || null;
+      if (target === document.documentElement) {
+        if (cur || document.body.classList.contains("is-immersive-fs")) {
+          await exitAllFullscreen();
+        } else {
+          enterImmersiveFullscreen(false);
+        }
+        return;
+      }
       try {
         if (cur) {
           if (cur === target) { if (document.exitFullscreen) await document.exitFullscreen(); return; }
@@ -2723,9 +2991,10 @@
 
     function syncFullscreenIcons() {
       const fs = document.fullscreenElement || document.webkitFullscreenElement || null;
-      document.getElementById("icoFsEnter").style.display = fs ? "none" : "block";
-      document.getElementById("icoFsExit").style.display = fs ? "block" : "none";
-      document.getElementById("btnFullscreen").classList.toggle("is-active", Boolean(fs));
+      const isFull = Boolean(fs || document.body.classList.contains("is-immersive-fs"));
+      document.getElementById("icoFsEnter").style.display = isFull ? "none" : "block";
+      document.getElementById("icoFsExit").style.display = isFull ? "block" : "none";
+      document.getElementById("btnFullscreen").classList.toggle("is-active", isFull);
       document.getElementById("btnResultFullscreen").classList.toggle("is-active", fs === document.getElementById("resultViewport"));
     }
 
@@ -2794,6 +3063,15 @@
 
       document.getElementById("themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
       document.getElementById("langSelect").addEventListener("change", (e) => { currentLang = e.target.value; localStorage.setItem(STORAGE_KEY_LANG, currentLang); applyI18n(); });
+      document.getElementById("btnShareQr").addEventListener("click", openQrModal);
+      document.getElementById("btnCloseQr").addEventListener("click", () => document.getElementById("qrModal").classList.remove("open"));
+      document.getElementById("btnDoneQr").addEventListener("click", () => document.getElementById("qrModal").classList.remove("open"));
+      document.getElementById("qrBaseUrl").addEventListener("input", refreshQrModal);
+      document.getElementById("btnCopyQrUrl").addEventListener("click", (e) => {
+        copyTextWithFeedback(document.getElementById("qrFullUrl").value, e.currentTarget);
+      });
+      document.getElementById("btnDownloadBoundHtml").addEventListener("click", downloadBoundScreenHtml);
+      document.getElementById("btnExitImmersive").addEventListener("click", exitAllFullscreen);
       document.getElementById("btnFullscreen").addEventListener("click", () => toggleFullscreen(document.documentElement));
       document.getElementById("btnResultFullscreen").addEventListener("click", () => toggleFullscreen(document.getElementById("resultViewport")));
       document.addEventListener("fullscreenchange", syncFullscreenIcons);
@@ -2808,7 +3086,8 @@
       document.getElementById("btnCancelBind").addEventListener("click", () => document.getElementById("bindModal").classList.remove("open"));
       document.getElementById("btnImportBind").addEventListener("click", () => {
         try {
-          const obj = decodeBase64Json(document.getElementById("bindToken").value);
+          const obj = normalizeBindPayload(decodeBase64Json(document.getElementById("bindToken").value));
+          if (!obj) throw new Error("empty");
           document.getElementById("cfgUrl").value = obj.url || "";
           document.getElementById("cfgPrefix").value = obj.prefix || "ctrl";
           document.getElementById("cfgDevice").value = obj.deviceId || "pc01";
@@ -2853,7 +3132,7 @@
 
       document.getElementById("btnConfirmCancel").addEventListener("click", closeConfirmModal);
       document.getElementById("btnConfirmOk").addEventListener("click", () => { const fn = state.confirmAction; closeConfirmModal(); if (fn) fn(); });
-      ["bindModal", "confirmModal"].forEach((id) => {
+      ["bindModal", "qrModal", "confirmModal"].forEach((id) => {
         document.getElementById(id).addEventListener("click", (e) => {
           if (e.target !== e.currentTarget) return;
           if (id === "confirmModal") closeConfirmModal(); else e.currentTarget.classList.remove("open");
@@ -2863,7 +3142,9 @@
         if (e.key !== "Escape") return;
         setPrefsOpen(false); setActionMenuOpen(false); closeContextMenu();
         if (document.getElementById("confirmModal").classList.contains("open")) closeConfirmModal();
+        else if (document.getElementById("qrModal").classList.contains("open")) document.getElementById("qrModal").classList.remove("open");
         else if (document.getElementById("bindModal").classList.contains("open")) document.getElementById("bindModal").classList.remove("open");
+        else if (document.body.classList.contains("is-immersive-fs")) exitAllFullscreen();
         else if (sbState.open && isSidebarFloatingEffective()) setSidebarOpen(false);
       });
 
@@ -2940,12 +3221,17 @@
     (async function boot() {
       applyTheme(currentTheme);
       bindEvents();
+      if (requestAutoFullscreen) sbState.open = false;
       applySidebarLayout();
       setViewMode(state.viewMode);
       await reloadBindingStorage();
       applyI18n();
-      if (isCfgValid(state.cfg)) connectBroker();
-      else openBindModal();
+      if (isCfgValid(state.cfg)) {
+        connectBroker();
+        if (requestAutoFullscreen) enterImmersiveFullscreen(true);
+      } else {
+        openBindModal();
+      }
     })();
   </script>
 </body>
