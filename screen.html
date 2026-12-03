@@ -689,6 +689,7 @@
       .view-btn-split { display: none; }
       .stage.mode-split #paneLogWrap, .stage.mode-split #splitResizer { display: none; }
       .ro-badge { display: none; }
+      #selSyncPolicy { max-width: 82px; padding: 0 4px; font-size: 11.5px; }
       .result-file-tag { max-width: 120px; }
       .grid-2 { grid-template-columns: 1fr; }
     }
@@ -722,6 +723,10 @@
           <button id="btnViewResult" class="view-btn" type="button" data-view="result" data-i18n="view.result">结果</button>
           <button id="btnViewLog" class="view-btn" type="button" data-view="log" data-i18n="view.log">日志</button>
         </div>
+        <select id="selSyncPolicy" class="ctrl-select" style="height:26px;font-size:12px;" data-i18n-title="sync.policyTitle" title="大屏切换模式" aria-label="Sync Policy">
+          <option value="follow" data-i18n="sync.follow">跟随切换</option>
+          <option value="result_only" data-i18n="sync.resultOnly">只看结果</option>
+        </select>
         <button id="btnShareQr" class="icon-btn" type="button" data-i18n-title="btn.shareQr" title="扫码投屏 / 下载大屏" aria-label="QR Code">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7" rx="1"></rect>
@@ -1140,6 +1145,7 @@
       "zh-CN": {
         "app.title": "秦岭 MCP 只读大屏",
         "view.split": "分屏", "view.result": "结果", "view.log": "日志",
+        "sync.policyTitle": "自动切换策略", "sync.follow": "跟随切换", "sync.resultOnly": "只看结果",
         "metric.target": "绑定机", "metric.screen": "屏位",
         "sidebar.title": "本地历史", "sidebar.toggle": "显示/隐藏历史栏", "sidebar.dock": "嵌入侧栏",
         "sidebar.float": "悬浮抽屉", "sidebar.hide": "隐藏侧栏", "sidebar.search": "关键词筛选...",
@@ -1183,6 +1189,7 @@
       "en-US": {
         "app.title": "Qinling MCP Read-Only Screen",
         "view.split": "Split", "view.result": "Result", "view.log": "Logs",
+        "sync.policyTitle": "Auto-switch mode", "sync.follow": "Follow All", "sync.resultOnly": "Result Only",
         "metric.target": "Target", "metric.screen": "Slot",
         "sidebar.title": "Local History", "sidebar.toggle": "Toggle History Sidebar", "sidebar.dock": "Dock Sidebar",
         "sidebar.float": "Float Sidebar", "sidebar.hide": "Hide Sidebar", "sidebar.search": "Keyword filter...",
@@ -1226,6 +1233,7 @@
       "ru-RU": {
         "app.title": "Экран Qinling MCP (Чтение)",
         "view.split": "Раздельно", "view.result": "Отчёт", "view.log": "Журнал",
+        "sync.policyTitle": "Режим переключения", "sync.follow": "Автоперекл.", "sync.resultOnly": "Только отчёт",
         "metric.target": "Телефон", "metric.screen": "Слот",
         "sidebar.title": "Локальная история", "sidebar.toggle": "Панель истории", "sidebar.dock": "Закрепить",
         "sidebar.float": "Плавающая", "sidebar.hide": "Скрыть", "sidebar.search": "Поиск...",
@@ -1393,6 +1401,7 @@
         view: obj.view || obj.vw || "",
         theme: obj.theme || obj.th || "",
         lang: obj.lang || obj.lg || "",
+        syncPolicy: obj.syncPolicy || obj.sp || "",
         fs: Boolean(obj.fs)
       };
     }
@@ -1469,6 +1478,7 @@
     const STORAGE_KEY_THEME = `rc_screen_theme_v1_${activeSlot}`;
     const STORAGE_KEY_LANG = `rc_screen_lang_v1_${activeSlot}`;
     const STORAGE_KEY_VIEW = `rc_screen_view_v1_${activeSlot}`;
+    const STORAGE_KEY_SYNC_POLICY = `rc_screen_sync_policy_v1_${activeSlot}`;
 
     const THEME_META_COLORS = {
       "precision-dark": "#0B0F19", "ocean-slate": "#071422", "nord-dark": "#242933", "industrial-amber": "#121110",
@@ -1617,6 +1627,7 @@
       pcState: "unknown",
       pcHost: "",
       viewMode: localStorage.getItem(STORAGE_KEY_VIEW) || "split",
+      syncPolicy: localStorage.getItem(STORAGE_KEY_SYNC_POLICY) === "result_only" ? "result_only" : "follow",
       followLive: true,
       manualDisconnect: false,
       messages: [],
@@ -1652,6 +1663,10 @@
       if (initialHashBind.lang && I18N_DICT[initialHashBind.lang]) {
         currentLang = initialHashBind.lang;
         localStorage.setItem(STORAGE_KEY_LANG, currentLang);
+      }
+      if (initialHashBind.syncPolicy === "result_only" || initialHashBind.syncPolicy === "follow") {
+        state.syncPolicy = initialHashBind.syncPolicy;
+        localStorage.setItem(STORAGE_KEY_SYNC_POLICY, state.syncPolicy);
       }
     } else if (urlClientId && urlClientId !== state.cfg.targetClientId) {
       state.cfg.targetClientId = urlClientId;
@@ -1769,10 +1784,29 @@
       if (valid === "log" || valid === "split") scrollFeedBottom();
     }
 
-    // 跟随 index.html 与任务生命周期自动切换视图（宽屏分屏下始终双栏同屏联动，单屏/窄屏下自动在日志与结果间切换）
+    function setSyncPolicy(policy, applyImmediate = true) {
+      const next = policy === "result_only" ? "result_only" : "follow";
+      state.syncPolicy = next;
+      localStorage.setItem(STORAGE_KEY_SYNC_POLICY, next);
+      const sel = document.getElementById("selSyncPolicy");
+      if (sel) sel.value = next;
+      if (applyImmediate && next === "result_only") {
+        // 切换为「只看结果」时立即锁定至结果大屏
+        state.mobileActivePane = "result";
+        setViewMode("result");
+      }
+    }
+
+    // 跟随 index.html 与任务生命周期自动切换视图（只看结果模式下绝不切日志）
     function syncViewFromMobile(targetTab) {
       if (!state.followLive) return;
       const tab = targetTab === "log" ? "log" : "result";
+      if (state.syncPolicy === "result_only") {
+        if (tab === "log") return;
+        state.mobileActivePane = "result";
+        if (state.viewMode !== "result") setViewMode("result", false);
+        return;
+      }
       const isNarrow = window.innerWidth <= 900;
       if (state.viewMode === "split" && !isNarrow) {
         if (tab === "log") scrollFeedBottom();
@@ -3141,6 +3175,7 @@
         pw: state.cfg.password,
         rs,
         vw: state.viewMode || "result",
+        sp: state.syncPolicy || "follow",
         th: currentTheme,
         lg: currentLang,
         fs: autoFs ? 1 : 0
@@ -3281,6 +3316,7 @@
         readSecret: rs,
         label: state.cfg.label || "",
         view: state.viewMode || "result",
+        syncPolicy: state.syncPolicy || "follow",
         theme: currentTheme,
         lang: currentLang,
         fs: 1
@@ -3383,6 +3419,9 @@
     function bindEvents() {
       document.querySelectorAll(".view-btn[data-view]").forEach((b) => {
         b.addEventListener("click", () => setViewMode(b.getAttribute("data-view")));
+      });
+      document.getElementById("selSyncPolicy").addEventListener("change", (e) => {
+        setSyncPolicy(e.target.value, true);
       });
       document.getElementById("btnFollowLive").addEventListener("click", (e) => {
         state.followLive = !state.followLive;
@@ -3660,7 +3699,8 @@
       bindEvents();
       if (requestAutoFullscreen) sbState.open = false;
       applySidebarLayout();
-      setViewMode(state.viewMode);
+      setSyncPolicy(state.syncPolicy, state.syncPolicy === "result_only");
+      if (state.syncPolicy !== "result_only") setViewMode(state.viewMode, false);
       await reloadBindingStorage(true);
       applyI18n();
       scrollFeedBottom();
