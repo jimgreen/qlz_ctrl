@@ -2,12 +2,12 @@
 <html lang="zh-CN" data-theme="precision-dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0B0F19" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Qinling MCP Mobile Console</title>
-  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';document.head.appendChild(s);"></script>
   <style>
     :root,
     [data-theme="precision-dark"] {
@@ -52,7 +52,6 @@
       --radius-card: 10px;
       --radius-btn: 6px;
       --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.36);
-      --chat-pane-w: 46%;
       --sidebar-w: 268px;
       --font-sans: "Inter", "Segoe UI", "Roboto", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
       --font-mono: "JetBrains Mono", "Fira Code", Consolas, ui-monospace, monospace;
@@ -641,7 +640,10 @@
     [data-theme="glassmorphism"] .topbar,
     [data-theme="glassmorphism"] .hist-sidebar,
     [data-theme="glassmorphism"] .composer,
-    [data-theme="glassmorphism"] .modal {
+    [data-theme="glassmorphism"] .modal,
+    [data-theme="glassmorphism"] .prefs-popover,
+    [data-theme="glassmorphism"] .action-menu-card,
+    [data-theme="glassmorphism"] .ctx-menu {
       backdrop-filter: var(--backdrop-blur);
       -webkit-backdrop-filter: var(--backdrop-blur);
     }
@@ -680,7 +682,7 @@
       height: 24px;
       border-radius: 6px;
       background: var(--accent-soft);
-      border: 1px solid rgba(56, 189, 248, 0.25);
+      border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -882,14 +884,14 @@
       white-space: nowrap;
       transition: background 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms ease-out, color 150ms ease-out;
     }
-    .btn:hover:not(:disabled) { background: var(--bg-hover); border-color: rgba(255, 255, 255, 0.24); }
+    .btn:hover:not(:disabled) { background: var(--bg-hover); border-color: color-mix(in srgb, var(--accent) 42%, transparent); }
     .btn:active:not(:disabled) { transform: translateY(0.5px); }
     .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
     .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
-    .btn-danger { background: var(--danger-soft); border-color: rgba(251, 113, 133, 0.35); color: var(--danger); }
-    .btn-danger:hover:not(:disabled) { background: rgba(251, 113, 133, 0.25); }
+    .btn-danger { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 38%, transparent); color: var(--danger); }
+    .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 24%, transparent); border-color: var(--danger); }
     .btn-recording { background: var(--danger); border-color: var(--danger); color: #FFFFFF; }
     .btn-sm { height: 25px; padding: 0 8px; font-size: 12px; }
     .ico { width: 15px; height: 15px; flex-shrink: 0; }
@@ -905,7 +907,7 @@
     }
     .ctrl-select:focus, .ctrl-input:focus {
       border-color: var(--accent);
-      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+      box-shadow: 0 0 0 2px var(--accent-soft);
     }
     .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
@@ -1054,7 +1056,7 @@
     }
     .icon-btn.is-active {
       background: var(--accent-soft);
-      border-color: rgba(56, 189, 248, 0.28);
+      border-color: color-mix(in srgb, var(--accent) 32%, transparent);
       color: var(--accent);
     }
     .icon-btn svg { width: 14px; height: 14px; }
@@ -1067,12 +1069,18 @@
       gap: 5px;
       flex-shrink: 0;
     }
+    .sb-search-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
     .sb-filter-row {
       display: flex;
       align-items: center;
       gap: 5px;
     }
     .sb-search-input {
+      flex: 1;
       width: 100%;
       min-width: 0;
       height: 26px;
@@ -1085,8 +1093,15 @@
     }
     .sb-search-input:focus {
       border-color: var(--accent);
-      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.16);
+      box-shadow: 0 0 0 2px var(--accent-soft);
     }
+    .sb-filter-reset {
+      display: none;
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .sb-filter-reset.show { display: inline-flex; }
     .sb-filter-select {
       flex: 1;
       min-width: 0;
@@ -1232,11 +1247,11 @@
     }
     .sb-item:hover {
       background: var(--bg-elevated);
-      border-color: rgba(255, 255, 255, 0.08);
+      border-color: var(--border-strong);
     }
     .sb-item.is-selected {
       background: var(--bg-selected);
-      border-color: rgba(56, 189, 248, 0.25);
+      border-color: color-mix(in srgb, var(--accent) 32%, transparent);
     }
     .sb-item-q {
       flex: 1;
@@ -1390,6 +1405,7 @@
 
     /* 分页内容容器 */
     .tab-pane {
+      position: relative;
       display: none;
       flex: 1;
       min-height: 0;
@@ -1399,6 +1415,27 @@
     .tab-pane.active {
       display: flex;
     }
+    .scroll-bottom-btn {
+      position: absolute;
+      right: 14px;
+      bottom: 12px;
+      z-index: 25;
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      border: var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--accent);
+      box-shadow: var(--shadow-card);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 140ms ease, background 140ms ease, border-color 140ms ease;
+    }
+    .scroll-bottom-btn.show { display: inline-flex; }
+    .scroll-bottom-btn:hover { background: var(--bg-hover); border-color: var(--accent); transform: translateY(-1px); }
+    .scroll-bottom-btn svg { width: 15px; height: 15px; }
 
     /* ==================== 对话流与富文本气泡 ==================== */
     .chat-feed {
@@ -1443,7 +1480,7 @@
       margin-top: 2px;
     }
     .avatar-pc { background: var(--bg-subtle); color: var(--accent); }
-    .avatar-user { background: var(--accent-soft); color: var(--accent); border-color: rgba(56, 189, 248, 0.28); }
+    .avatar-user { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
 
     .bubble-wrap {
       display: flex;
@@ -1553,15 +1590,38 @@
       color: var(--md-code-fg);
       font-variant-numeric: tabular-nums;
     }
-    .md-body pre {
+    .md-pre-wrap {
+      position: relative;
       margin: 2px 0;
-      padding: 9px 11px;
+    }
+    .md-pre-wrap pre {
+      margin: 0;
+      padding: 9px 36px 9px 11px;
       border-radius: 7px;
       background: var(--md-code-bg);
       border: var(--border);
       overflow-x: auto;
       line-height: 1.5;
     }
+    .code-copy-btn {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 4px;
+      border: var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-family: var(--font-mono);
+      cursor: pointer;
+      opacity: 0.72;
+      transition: opacity 130ms ease, color 130ms ease, border-color 130ms ease, background 130ms ease;
+    }
+    .md-pre-wrap:hover .code-copy-btn { opacity: 1; }
+    .code-copy-btn:hover { color: var(--text-primary); border-color: var(--accent); background: var(--bg-subtle); }
+    .code-copy-btn.copied { color: var(--ok); border-color: var(--ok); opacity: 1; }
     .md-body pre code {
       padding: 0;
       border: none;
@@ -1570,6 +1630,30 @@
       font-size: 12px;
       white-space: pre;
     }
+    .msg-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+      margin-top: -2px;
+    }
+    .msg-act-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 11px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+    }
+    .msg-act-btn:hover { background: var(--bg-subtle); border-color: var(--border-strong); color: var(--text-primary); }
+    .msg-act-btn.copied { color: var(--ok); }
+    .msg-act-btn svg { width: 12px; height: 12px; }
     .md-table-wrap {
       width: 100%;
       overflow-x: auto;
@@ -1629,7 +1713,7 @@
     .spinner {
       width: 12px;
       height: 12px;
-      border: 2px solid rgba(56, 189, 248, 0.25);
+      border: 2px solid var(--accent-soft);
       border-top-color: var(--accent);
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
@@ -1678,7 +1762,7 @@
       transition: border-color 150ms ease-out, background 150ms ease-out;
     }
     .file-card:hover {
-      border-color: rgba(56, 189, 248, 0.35);
+      border-color: color-mix(in srgb, var(--accent) 42%, transparent);
       background: var(--bg-elevated);
     }
     .file-left {
@@ -1701,9 +1785,9 @@
       flex-shrink: 0;
       letter-spacing: 0.02em;
     }
-    .fb-html { background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.25); }
-    .fb-pdf { background: var(--danger-soft); color: var(--danger); border: 1px solid rgba(251, 113, 133, 0.28); }
-    .fb-docx { background: var(--ok-soft); color: var(--ok); border: 1px solid rgba(52, 211, 153, 0.28); }
+    .fb-html { background: var(--accent-soft); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
+    .fb-pdf { background: var(--danger-soft); color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 32%, transparent); }
+    .fb-docx { background: var(--ok-soft); color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 32%, transparent); }
     .file-info {
       min-width: 0;
       display: flex;
@@ -1743,7 +1827,6 @@
       border: 0;
       background: #FFFFFF;
     }
-    body.resizing-split .result-iframe { pointer-events: none; }
     .result-doc-view {
       flex: 1;
       min-height: 0;
@@ -1973,33 +2056,6 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .msg-steers {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      padding: 6px 9px;
-      border-left: 2px solid var(--accent);
-      background: var(--accent-soft);
-      border-radius: 0 6px 6px 0;
-      font-size: 12px;
-      color: var(--text-primary);
-    }
-    .msg-steers-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      font-size: 11px;
-      font-weight: 600;
-      color: var(--accent);
-    }
-    .msg-steer-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      line-height: 1.45;
-    }
     .msg-steer-left {
       display: inline-flex;
       align-items: center;
@@ -2128,19 +2184,41 @@
       0%, 100% { opacity: 0.45; transform: scale(0.9); }
       50% { opacity: 1; transform: scale(1.08); }
     }
-    .toast-bar { font-size: 11.5px; color: var(--warn); display: none; }
-    .toast-bar.show { display: block; }
+    .toast-bar {
+      position: fixed;
+      left: 50%;
+      bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%) translateY(8px);
+      z-index: 260;
+      max-width: min(90vw, 440px);
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent);
+      background: var(--bg-surface);
+      color: var(--warn);
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: var(--shadow-card);
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 160ms ease, transform 160ms ease, visibility 160ms ease;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .toast-bar.show {
+      opacity: 1;
+      visibility: visible;
+      transform: translateX(-50%) translateY(0);
+    }
+    .toast-bar.is-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+    .toast-bar.is-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
     .quick-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-    }
-    .quick-controls {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      flex-shrink: 0;
     }
     .quick-chips {
       display: flex;
@@ -2186,7 +2264,7 @@
     }
     .chat-input:focus {
       border-color: var(--accent);
-      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.16);
+      box-shadow: 0 0 0 2px var(--accent-soft);
     }
     .input-btn-sq { height: 36px; min-width: 36px; padding: 0 12px; border-radius: 8px; }
 
@@ -2256,7 +2334,7 @@
     .hist-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .hist-toolbar .ctrl-input { flex: 1; min-width: 140px; }
     .hist-table-wrap { flex: 1; min-height: 0; overflow: auto; border: var(--border); border-radius: 6px; }
-    .hist-table-wrap table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .hist-table-wrap table { width: 100%; min-width: 580px; border-collapse: collapse; table-layout: fixed; }
     .hist-table-wrap thead th {
       position: sticky; top: 0; z-index: 2;
       background: var(--bg-subtle); color: var(--text-secondary);
@@ -2308,6 +2386,9 @@
       .grid-2 { grid-template-columns: 1fr; }
       .result-file-tag { max-width: 110px; }
       .modal-mask { padding: 6px; }
+      .sb-item-del { width: 26px; height: 26px; }
+      .sb-item-del svg { width: 14px; height: 14px; }
+      .scroll-bottom-btn { right: 10px; bottom: 10px; width: 32px; height: 32px; }
     }
   </style>
 </head>
@@ -2445,20 +2526,20 @@
         <span class="metric-val" id="valPc">—</span>
       </div>
       <div class="metric-item">
-        <span class="metric-label">Device</span>
-        <span class="metric-val" id="valDevice">—</span>
-      </div>
-      <div class="metric-item">
-        <span class="metric-label">Client</span>
-        <span class="metric-val" id="valClient">—</span>
-      </div>
-      <div class="metric-item">
         <span class="metric-label">AI</span>
         <select id="selEngine" class="status-engine-select" data-i18n-title="engine.title" title="Agent 引擎" aria-label="Agent engine">
           <option value="deepseek">DeepSeek</option>
           <option value="antigravity">Antigravity</option>
         </select>
         <span class="metric-val" id="valAi" style="display:none;">—</span>
+      </div>
+      <div class="metric-item">
+        <span class="metric-label">Device</span>
+        <span class="metric-val" id="valDevice">—</span>
+      </div>
+      <div class="metric-item">
+        <span class="metric-label">Client</span>
+        <span class="metric-val" id="valClient">—</span>
       </div>
       <div class="metric-item">
         <span class="metric-label">RTT</span>
@@ -2498,7 +2579,15 @@
           </div>
         </div>
         <div class="sb-search-bar">
-          <input id="sbSearchInput" class="sb-search-input" type="search" data-i18n-placeholder="sidebar.search" placeholder="关键词筛选..." />
+          <div class="sb-search-row">
+            <input id="sbSearchInput" class="sb-search-input" type="search" data-i18n-placeholder="sidebar.search" placeholder="关键词筛选..." />
+            <button id="btnSbResetFilter" class="icon-btn sb-filter-reset" type="button" data-i18n-title="filter.reset" title="重置筛选" aria-label="Reset filters">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
           <div class="sb-filter-row">
             <select id="sbTimeFilter" class="ctrl-select sb-filter-select" data-i18n-title="filter.timeTitle" title="按时间过滤" aria-label="Time filter">
               <option value="all" data-i18n="filter.all">全部时间</option>
@@ -2562,6 +2651,11 @@
       <div class="stage-body">
         <div id="paneLog" class="tab-pane active" role="tabpanel">
           <div class="chat-feed" id="chatFeed"></div>
+          <button id="btnScrollBottom" class="scroll-bottom-btn" type="button" data-i18n-title="btn.scrollBottom" title="回到底部" aria-label="Scroll to bottom">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
         </div>
         <div id="paneResult" class="tab-pane" role="tabpanel">
           <div class="result-viewport" id="resultViewport">
@@ -2769,7 +2863,7 @@
         <h3 data-i18n="modal.confirmTitle">确认操作</h3>
       </div>
       <div class="modal-body">
-        <div id="confirmMsg" style="font-size:13px;"></div>
+        <div id="confirmMsg" style="font-size:13px;white-space:pre-line;line-height:1.55;"></div>
       </div>
       <div class="modal-foot">
         <button id="btnConfirmCancel" class="btn" type="button" data-i18n="btn.cancel">取消</button>
@@ -2803,6 +2897,12 @@
         "filter.7d": "近7天",
         "filter.30d": "近30天",
         "filter.custom": "自定义",
+        "filter.reset": "重置筛选",
+        "chat.empty": "—",
+        "btn.copy": "复制",
+        "btn.copied": "已复制",
+        "btn.retry": "重试",
+        "btn.scrollBottom": "回到底部",
         "ctx.deleteOne": "删除该条历史",
         "ctx.deleteFiltered": "删除当前筛选 ({n} 条)",
         "ctx.clearAll": "清空历史指令",
@@ -2943,6 +3043,12 @@
         "filter.7d": "Last 7d",
         "filter.30d": "Last 30d",
         "filter.custom": "Custom",
+        "filter.reset": "Reset filters",
+        "chat.empty": "—",
+        "btn.copy": "Copy",
+        "btn.copied": "Copied",
+        "btn.retry": "Retry",
+        "btn.scrollBottom": "Scroll to bottom",
         "ctx.deleteOne": "Delete Entry",
         "ctx.deleteFiltered": "Delete Filtered ({n})",
         "ctx.clearAll": "Clear All History",
@@ -3083,6 +3189,12 @@
         "filter.7d": "7 дней",
         "filter.30d": "30 дней",
         "filter.custom": "Период",
+        "filter.reset": "Сбросить фильтр",
+        "chat.empty": "—",
+        "btn.copy": "Копия",
+        "btn.copied": "Готово",
+        "btn.retry": "Повтор",
+        "btn.scrollBottom": "Вниз",
         "ctx.deleteOne": "Удалить запись",
         "ctx.deleteFiltered": "Удалить отфильтрованные ({n})",
         "ctx.clearAll": "Очистить всю историю",
@@ -3538,7 +3650,8 @@
       activeBlobUrl: null,
       confirmAction: null,
       recognition: null,
-      isListening: false
+      isListening: false,
+      manualDisconnect: false
     };
 
     function genDefaultClientId() {
@@ -3599,26 +3712,71 @@
       };
     }
 
-    function showToast(text, durationMs = 3200) {
+    function showToast(text, durationMs = 3200, tone = "warn") {
       const el = document.getElementById("toastBar");
+      if (!el) return;
       if (!text) {
-        el.classList.remove("show");
+        el.classList.remove("show", "is-ok", "is-danger");
         el.textContent = "";
         return;
       }
       el.textContent = text;
+      el.classList.toggle("is-ok", tone === "ok");
+      el.classList.toggle("is-danger", tone === "danger");
       el.classList.add("show");
+      clearTimeout(el._timer);
       if (durationMs > 0) {
-        clearTimeout(el._timer);
         el._timer = setTimeout(() => { el.classList.remove("show"); }, durationMs);
       }
     }
 
+    async function copyTextWithFeedback(text, btnEl = null) {
+      const str = String(text == null ? "" : text);
+      if (!str) return false;
+      let ok = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(str);
+          ok = true;
+        }
+      } catch {}
+      if (!ok) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = str;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          ok = document.execCommand("copy");
+          ta.remove();
+        } catch {}
+      }
+      if (ok && btnEl) {
+        const origHtml = btnEl.dataset.origHtml || btnEl.innerHTML;
+        btnEl.dataset.origHtml = origHtml;
+        btnEl.classList.add("copied");
+        btnEl.textContent = "✓ " + t("btn.copied");
+        clearTimeout(btnEl._copyTimer);
+        btnEl._copyTimer = setTimeout(() => {
+          btnEl.classList.remove("copied");
+          if (btnEl.dataset.origHtml) btnEl.innerHTML = btnEl.dataset.origHtml;
+        }, 1400);
+      }
+      return ok;
+    }
+
     /* ==================== 5. 分页标签切换、内嵌 HTML 提取与结果页直览 ==================== */
+    const embedHtmlCache = new Map();
+
     function extractEmbeddedHtml(rawText) {
-      const src = String(rawText == null ? "" : rawText).replace(/\r\n?/g, "\n");
+      const key = String(rawText == null ? "" : rawText);
+      if (!key.includes("```")) return null;
+      if (embedHtmlCache.has(key)) return embedHtmlCache.get(key);
+      const src = key.replace(/\r\n?/g, "\n");
       const re = /```(?:html|htm)?\s*\n([\s\S]*?)```/gi;
       let match;
+      let result = null;
       while ((match = re.exec(src)) !== null) {
         const body = (match[1] || "").trim();
         if (/(?:<!doctype\s+html|<html[\s>])/i.test(body) && /<\/html>/i.test(body)) {
@@ -3630,10 +3788,13 @@
           const textWithoutHtml = (src.slice(0, match.index) + "\n" + src.slice(match.index + match[0].length))
             .replace(/\n{3,}/g, "\n\n")
             .trim();
-          return { html: body, title, filename, size, textWithoutHtml };
+          result = { html: body, title, filename, size, textWithoutHtml };
+          break;
         }
       }
-      return null;
+      if (embedHtmlCache.size >= 120) embedHtmlCache.delete(embedHtmlCache.keys().next().value);
+      embedHtmlCache.set(key, result);
+      return result;
     }
 
     function getActiveDownloadable() {
@@ -3921,13 +4082,23 @@
       return s.replace(/\u0000C(\d+)\u0000/g, (_, idx) => codes[Number(idx)] || "");
     }
 
+    const mdCache = new Map();
+
     function renderMarkdown(rawText) {
+      const key = `${currentLang}\u0001${String(rawText == null ? "" : rawText)}`;
+      if (mdCache.has(key)) return mdCache.get(key);
       const src = String(rawText == null ? "" : rawText).replace(/\r\n?/g, "\n");
       if (!src.trim()) return "";
 
+      const copyLabel = escapeHtml(t("btn.copy"));
       const codeBlocks = [];
       const text = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, _lang, body) => {
-        codeBlocks.push(`<pre><code>${escapeHtml(body.replace(/\n$/, ""))}</code></pre>`);
+        codeBlocks.push(
+          `<div class="md-pre-wrap">` +
+            `<button type="button" class="code-copy-btn">${copyLabel}</button>` +
+            `<pre><code>${escapeHtml(body.replace(/\n$/, ""))}</code></pre>` +
+          `</div>`
+        );
         return `\n\u0000B${codeBlocks.length - 1}\u0000\n`;
       });
 
@@ -4021,7 +4192,10 @@
         }
         out.push(`<p>${pLines.join("<br />")}</p>`);
       }
-      return out.join("");
+      const html = out.join("");
+      if (mdCache.size >= 120) mdCache.delete(mdCache.keys().next().value);
+      mdCache.set(key, html);
+      return html;
     }
 
     function formatClock(tsMs) {
@@ -4095,9 +4269,23 @@
       if (btn) btn.className = active ? "action-menu-item is-danger" : "action-menu-item is-primary";
     }
 
-    function scrollFeedBottom() {
+    function updateScrollBottomBtn() {
       const feed = document.getElementById("chatFeed");
-      feed.scrollTop = feed.scrollHeight;
+      const btn = document.getElementById("btnScrollBottom");
+      if (!feed || !btn) return;
+      const dist = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+      btn.classList.toggle("show", dist > 140);
+    }
+
+    function scrollFeedBottom(smooth = false) {
+      const feed = document.getElementById("chatFeed");
+      if (!feed) return;
+      if (smooth && feed.scrollTo) {
+        feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
+      } else {
+        feed.scrollTop = feed.scrollHeight;
+      }
+      updateScrollBottomBtn();
     }
 
     function normalizeSteerEntries(rawSteers, defaultStatus = "done") {
@@ -4138,293 +4326,376 @@
       return { time: "", pct: 0, text: s };
     }
 
+    const msgPersistTimers = new Map();
+
+    function schedulePutMsg(msg, delayMs = 600) {
+      if (!msg || !msg.id) return;
+      const prev = msgPersistTimers.get(msg.id);
+      if (prev) clearTimeout(prev);
+      msgPersistTimers.set(msg.id, setTimeout(() => {
+        msgPersistTimers.delete(msg.id);
+        localDb.putMsg(msg);
+      }, delayMs));
+    }
+
+    function flushPutMsg(msg) {
+      if (!msg || !msg.id) return;
+      const prev = msgPersistTimers.get(msg.id);
+      if (prev) {
+        clearTimeout(prev);
+        msgPersistTimers.delete(msg.id);
+      }
+      localDb.putMsg(msg);
+    }
+
+    function buildMessageRow(m) {
+      const row = document.createElement("div");
+      row.className = `msg-row ${m.role}`;
+      row.dataset.msgId = m.id;
+
+      const avatar = document.createElement("div");
+      avatar.className = `avatar ${m.role === "user" ? "avatar-user" : "avatar-pc"}`;
+      avatar.textContent = m.role === "user" ? "ME" : "PC";
+
+      const wrap = document.createElement("div");
+      wrap.className = "bubble-wrap";
+
+      const meta = document.createElement("div");
+      meta.className = "msg-meta";
+      const engTag = m.engine === "deepseek" ? "DSH" : (m.engine === "antigravity" ? "AGY" : "");
+      meta.innerHTML = `<span>${formatClock(m.createdAt)}</span>` +
+        (engTag ? `<span class="fmt-tag">${engTag}</span>` : "") +
+        (m.outputFormat && m.outputFormat !== "none" ? `<span class="fmt-tag">${escapeHtml(m.outputFormat.toUpperCase())}</span>` : "") +
+        (m.rttMs ? `<span>${m.rttMs}ms</span>` : "");
+
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+
+      if (m.role === "user") {
+        bubble.textContent = m.text;
+      } else {
+        const steerEntries = normalizeSteerEntries(m.steers, m.status === "working" ? "injected" : "done");
+        if (m.status === "working" || (m.logs && m.logs.length > 0) || steerEntries.length > 0) {
+          const pBox = document.createElement("div");
+          pBox.className = "progress-box" + (m.collapsed ? " collapsed" : "");
+
+          const head = document.createElement("div");
+          head.className = "progress-head";
+          const statusText = m.status === "working"
+            ? (m.cancelling ? t("prog.cancelling") : `${t("prog.working")} · ${m.percent || 0}%`)
+            : (m.status === "cancelled"
+              ? t("prog.cancelled")
+              : (m.status === "error"
+                ? t("prog.failed")
+                : `${t("prog.done")} · ${(m.logs || []).length} ${t("prog.steps")}`));
+          const latestText = m.status === "working" && !m.cancelling && m.logs && m.logs.length
+            ? parseProgressLine(m.logs[m.logs.length - 1]).text
+            : statusText;
+          const dotCls = m.status === "error"
+            ? "dot-danger"
+            : (m.status === "cancelled" ? "dot-warn" : "dot-ok");
+
+          const ackState = m.deliveryState || ((m.logs && m.logs.length > 0) || m.status !== "working" ? "acked" : "sending");
+          const ackBadgeHtml = m.status === "error" && ackState === "sending"
+            ? `<span class="ack-pill failed">${escapeHtml(t("prog.failed"))}</span>`
+            : (ackState === "acked"
+              ? `<span class="ack-pill acked">✓ ${escapeHtml(t("ack.server"))}</span>`
+              : `<span class="ack-pill sending">${escapeHtml(t("ack.sending"))}</span>`);
+          const steerCountBadge = steerEntries.length > 0
+            ? `<span class="fmt-tag">${escapeHtml(t("ack.subBadge").replace("{n}", String(steerEntries.length)))}</span>`
+            : "";
+
+          head.innerHTML = `
+            <span class="progress-title">
+              ${m.status === "working" ? '<span class="spinner"></span>' : '<span class="dot ' + dotCls + '"></span>'}
+              <span>${escapeHtml(latestText)}</span>
+            </span>
+            <span class="row-gap">
+              ${ackBadgeHtml}
+              ${steerCountBadge}
+              <span class="mono" style="color:var(--text-secondary);font-size:11px;">${m.collapsed ? "+" : "−"}</span>
+            </span>
+          `;
+          if (m.status === "working") {
+            const inlineStop = document.createElement("button");
+            inlineStop.type = "button";
+            inlineStop.className = "btn btn-sm btn-danger";
+            inlineStop.style.height = "20px";
+            inlineStop.style.padding = "0 6px";
+            inlineStop.style.fontSize = "11px";
+            inlineStop.textContent = t("btn.stop");
+            inlineStop.disabled = Boolean(m.cancelling);
+            inlineStop.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              cancelActiveTask(m.reqId || null);
+            });
+            head.lastElementChild.prepend(inlineStop);
+          }
+          head.addEventListener("click", () => {
+            m.collapsed = !m.collapsed;
+            pBox.classList.toggle("collapsed", m.collapsed);
+            const toggleMark = head.lastElementChild.lastElementChild;
+            if (toggleMark) toggleMark.textContent = m.collapsed ? "+" : "−";
+          });
+          pBox.appendChild(head);
+
+          if (m.status === "working") {
+            const track = document.createElement("div");
+            track.className = "progress-bar-track";
+            track.innerHTML = `<div class="progress-bar-fill" style="width:${m.percent || 5}%;"></div>`;
+            pBox.appendChild(track);
+          }
+
+          const list = document.createElement("div");
+          list.className = "progress-list";
+
+          const card = document.createElement("div");
+          card.className = "step-card";
+          const parsedLogs = (m.logs || []).map(parseProgressLine);
+
+          if (parsedLogs.length === 0) {
+            const waitRow = document.createElement("div");
+            waitRow.className = "step-row " + (m.status === "error" ? "err" : "active");
+            waitRow.innerHTML =
+              `<span class="step-row-left">${stepIconSvg(m.status === "error" ? "err" : "active")}<span class="step-label">${escapeHtml(ackState === "acked" ? t("ack.server") : t("ack.sending"))}</span></span>`;
+            card.appendChild(waitRow);
+          } else {
+            parsedLogs.forEach((step, sIdx) => {
+              const isLast = sIdx === parsedLogs.length - 1;
+              let stKind = "done";
+              if (isLast && m.status === "working") stKind = "active";
+              else if (isLast && (m.status === "error" || m.status === "cancelled")) stKind = "err";
+
+              const rowEl = document.createElement("div");
+              rowEl.className = `step-row ${stKind}`;
+              rowEl.title = step.text;
+              rowEl.innerHTML =
+                `<span class="step-row-left">${stepIconSvg(stKind)}<span class="step-label">${escapeHtml(step.text)}</span></span>` +
+                (step.time ? `<span class="step-time">${escapeHtml(step.time)}</span>` : "");
+              card.appendChild(rowEl);
+            });
+          }
+
+          if (steerEntries.length > 0) {
+            const subGroup = document.createElement("div");
+            subGroup.className = "step-sub-group";
+            const subHead = document.createElement("div");
+            subHead.className = "step-sub-head";
+            subHead.innerHTML =
+              `<span>${escapeHtml(t("ack.subCount"))}</span>` +
+              `<span class="fmt-tag">${steerEntries.length}${escapeHtml(t("ack.unit"))}</span>`;
+            subGroup.appendChild(subHead);
+
+            steerEntries.forEach((st) => {
+              const subRow = document.createElement("div");
+              subRow.className = "step-sub-row";
+              const icoKind = st.status === "done" ? "done" : (st.status === "failed" ? "err" : "active");
+              const pillCls = st.status === "sending" ? "sending" : (st.status === "failed" ? "failed" : "acked");
+              const pillTxt = st.status === "sending"
+                ? t("ack.sending")
+                : (st.status === "done" ? t("ack.done") : (st.status === "failed" ? t("prog.failed") : t("ack.injected")));
+              subRow.innerHTML =
+                `<span class="msg-steer-left">${stepIconSvg(icoKind)}<span class="sb-item-steer-mark">↳</span><span class="msg-steer-text" title="${escapeHtml(st.text)}">${escapeHtml(st.text)}</span></span>` +
+                `<span class="ack-pill ${pillCls}">${escapeHtml(pillTxt)}</span>`;
+              subGroup.appendChild(subRow);
+            });
+            card.appendChild(subGroup);
+          }
+
+          list.appendChild(card);
+          pBox.appendChild(list);
+          bubble.appendChild(pBox);
+        }
+
+        const embeddedHtml = !m.file && m.text ? extractEmbeddedHtml(m.text) : null;
+        const displayText = embeddedHtml ? embeddedHtml.textWithoutHtml : m.text;
+
+        if (displayText) {
+          const textEl = document.createElement("div");
+          textEl.className = "md-body";
+          textEl.innerHTML = renderMarkdown(displayText);
+          bubble.appendChild(textEl);
+        }
+
+        if (embeddedHtml) {
+          const card = document.createElement("div");
+          card.className = "file-card";
+          card.innerHTML = `
+            <div class="file-left">
+              <div class="file-badge fb-html">HTML</div>
+              <div class="file-info">
+                <div class="file-name" title="${escapeHtml(embeddedHtml.title)}">${escapeHtml(embeddedHtml.title)}</div>
+                <div class="file-meta">${escapeHtml(embeddedHtml.filename)} · ${escapeHtml(formatBytes(embeddedHtml.size))}</div>
+              </div>
+            </div>
+            <div class="file-actions"></div>
+          `;
+          const actWrap = card.querySelector(".file-actions");
+          const bView = document.createElement("button");
+          bView.className = "btn btn-sm btn-primary";
+          bView.textContent = t("btn.view");
+          bView.addEventListener("click", () => loadResultForMessage(m, true));
+          actWrap.appendChild(bView);
+
+          const bDl = document.createElement("button");
+          bDl.className = "btn btn-sm";
+          bDl.textContent = t("btn.download");
+          bDl.addEventListener("click", () => {
+            downloadBlob(new Blob([embeddedHtml.html], { type: "text/html; charset=utf-8" }), embeddedHtml.filename);
+          });
+          actWrap.appendChild(bDl);
+          bubble.appendChild(card);
+        } else if (m.file) {
+          const f = m.file;
+          const fmt = (f.format || f.filename.split(".").pop() || "file").toLowerCase();
+          const badgeCls = fmt === "pdf" ? "fb-pdf" : (fmt === "docx" ? "fb-docx" : "fb-html");
+          const card = document.createElement("div");
+          card.className = "file-card";
+          const statusStr = f.receiving
+            ? `${t("prog.receiving")} ${f.receivedChunks || 0}/${f.totalChunks || "?"}`
+            : formatBytes(f.size);
+
+          card.innerHTML = `
+            <div class="file-left">
+              <div class="file-badge ${badgeCls}">${escapeHtml(fmt.toUpperCase())}</div>
+              <div class="file-info">
+                <div class="file-name" title="${escapeHtml(f.filename)}">${escapeHtml(f.filename)}</div>
+                <div class="file-meta">${escapeHtml(statusStr)}</div>
+              </div>
+            </div>
+            <div class="file-actions"></div>
+          `;
+          const actWrap = card.querySelector(".file-actions");
+          if (!f.receiving) {
+            if (f.cached) {
+              const bView = document.createElement("button");
+              bView.className = "btn btn-sm btn-primary";
+              bView.textContent = t("btn.view");
+              bView.addEventListener("click", () => loadResultForMessage(m, true));
+              actWrap.appendChild(bView);
+
+              const bDl = document.createElement("button");
+              bDl.className = "btn btn-sm";
+              bDl.textContent = t("btn.download");
+              bDl.addEventListener("click", async () => {
+                const rec = await localDb.getFile(f.file_id);
+                if (rec) downloadBlob(rec.blob, rec.filename);
+              });
+              actWrap.appendChild(bDl);
+            } else {
+              const bFetch = document.createElement("button");
+              bFetch.className = "btn btn-sm btn-primary";
+              bFetch.textContent = t("btn.fetch");
+              bFetch.addEventListener("click", () => requestRemoteFile(f.file_id, m.id));
+              actWrap.appendChild(bFetch);
+            }
+          }
+          bubble.appendChild(card);
+        }
+
+        // 轻量气泡操作栏（复制全文 / 失败或中止重试 / 纯文本查看结果）
+        if (m.status !== "working") {
+          const actionsBar = document.createElement("div");
+          actionsBar.className = "msg-actions";
+          if (displayText) {
+            const bCopy = document.createElement("button");
+            bCopy.type = "button";
+            bCopy.className = "msg-act-btn";
+            bCopy.innerHTML =
+              `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+              `<rect x="9" y="9" width="13" height="13" rx="2"></rect>` +
+              `<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>` +
+              `</svg><span>${escapeHtml(t("btn.copy"))}</span>`;
+            bCopy.addEventListener("click", () => copyTextWithFeedback(displayText, bCopy));
+            actionsBar.appendChild(bCopy);
+          }
+          if ((m.status === "error" || m.status === "cancelled") && m.promptText) {
+            const bRetry = document.createElement("button");
+            bRetry.type = "button";
+            bRetry.className = "msg-act-btn";
+            bRetry.innerHTML =
+              `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+              `<polyline points="23 4 23 10 17 10"></polyline>` +
+              `<path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>` +
+              `</svg><span>${escapeHtml(t("btn.retry"))}</span>`;
+            bRetry.addEventListener("click", () => {
+              sendChatMessage(m.promptText, { engine: m.engine, outputFormat: m.outputFormat });
+            });
+            actionsBar.appendChild(bRetry);
+          }
+          if (!embeddedHtml && !m.file && m.status === "done" && m.text) {
+            const bView = document.createElement("button");
+            bView.type = "button";
+            bView.className = "msg-act-btn";
+            bView.textContent = t("btn.view");
+            bView.addEventListener("click", () => loadResultForMessage(m, true));
+            actionsBar.appendChild(bView);
+          }
+          if (actionsBar.childElementCount > 0) {
+            bubble.appendChild(actionsBar);
+          }
+        }
+      }
+
+      wrap.appendChild(meta);
+      wrap.appendChild(bubble);
+      row.appendChild(avatar);
+      row.appendChild(wrap);
+      return row;
+    }
+
+    function patchMessageRow(m, autoScroll = false) {
+      const feed = document.getElementById("chatFeed");
+      if (!feed || !m || !m.id) return renderChatFeed(autoScroll);
+      const existing = Array.from(feed.children).find((el) => el.dataset && el.dataset.msgId === m.id);
+      if (!existing) return renderChatFeed(autoScroll);
+      const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+      existing.replaceWith(buildMessageRow(m));
+      updateTabBadges();
+      if (autoScroll || atBottom) {
+        scrollFeedBottom();
+      } else {
+        updateScrollBottomBtn();
+      }
+    }
+
     function renderChatFeed(autoScroll = false) {
       const feed = document.getElementById("chatFeed");
       const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
       feed.innerHTML = "";
 
-      state.messages.forEach((m) => {
-        const row = document.createElement("div");
-        row.className = `msg-row ${m.role}`;
-        row.dataset.msgId = m.id;
-
-        const avatar = document.createElement("div");
-        avatar.className = `avatar ${m.role === "user" ? "avatar-user" : "avatar-pc"}`;
-        avatar.textContent = m.role === "user" ? "ME" : "PC";
-
-        const wrap = document.createElement("div");
-        wrap.className = "bubble-wrap";
-
-        const meta = document.createElement("div");
-        meta.className = "msg-meta";
-        const engTag = m.engine === "deepseek" ? "DSH" : (m.engine === "antigravity" ? "AGY" : "");
-        meta.innerHTML = `<span>${formatClock(m.createdAt)}</span>` +
-          (engTag ? `<span class="fmt-tag">${engTag}</span>` : "") +
-          (m.outputFormat && m.outputFormat !== "none" ? `<span class="fmt-tag">${escapeHtml(m.outputFormat.toUpperCase())}</span>` : "") +
-          (m.rttMs ? `<span>${m.rttMs}ms</span>` : "");
-
-        const bubble = document.createElement("div");
-        bubble.className = "bubble";
-
-        if (m.role === "user") {
-          bubble.textContent = m.text;
-        } else {
-          const steerEntries = normalizeSteerEntries(m.steers, m.status === "working" ? "injected" : "done");
-          if (m.status === "working" || (m.logs && m.logs.length > 0) || steerEntries.length > 0) {
-            const pBox = document.createElement("div");
-            pBox.className = "progress-box" + (m.collapsed ? " collapsed" : "");
-
-            const head = document.createElement("div");
-            head.className = "progress-head";
-            const statusText = m.status === "working"
-              ? (m.cancelling ? t("prog.cancelling") : `${t("prog.working")} · ${m.percent || 0}%`)
-              : (m.status === "cancelled"
-                ? t("prog.cancelled")
-                : (m.status === "error"
-                  ? t("prog.failed")
-                  : `${t("prog.done")} · ${(m.logs || []).length} ${t("prog.steps")}`));
-            const latestText = m.status === "working" && !m.cancelling && m.logs && m.logs.length
-              ? parseProgressLine(m.logs[m.logs.length - 1]).text
-              : statusText;
-            const dotCls = m.status === "error"
-              ? "dot-danger"
-              : (m.status === "cancelled" ? "dot-warn" : "dot-ok");
-
-            const ackState = m.deliveryState || ((m.logs && m.logs.length > 0) || m.status !== "working" ? "acked" : "sending");
-            const ackBadgeHtml = m.status === "error" && ackState === "sending"
-              ? `<span class="ack-pill failed">${escapeHtml(t("prog.failed"))}</span>`
-              : (ackState === "acked"
-                ? `<span class="ack-pill acked">✓ ${escapeHtml(t("ack.server"))}</span>`
-                : `<span class="ack-pill sending">${escapeHtml(t("ack.sending"))}</span>`);
-            const steerCountBadge = steerEntries.length > 0
-              ? `<span class="fmt-tag">${escapeHtml(t("ack.subBadge").replace("{n}", String(steerEntries.length)))}</span>`
-              : "";
-
-            head.innerHTML = `
-              <span class="progress-title">
-                ${m.status === "working" ? '<span class="spinner"></span>' : '<span class="dot ' + dotCls + '"></span>'}
-                <span>${escapeHtml(latestText)}</span>
-              </span>
-              <span class="row-gap">
-                ${ackBadgeHtml}
-                ${steerCountBadge}
-                <span class="mono" style="color:var(--text-secondary);font-size:11px;">${m.collapsed ? "+" : "−"}</span>
-              </span>
-            `;
-            if (m.status === "working") {
-              const inlineStop = document.createElement("button");
-              inlineStop.type = "button";
-              inlineStop.className = "btn btn-sm btn-danger";
-              inlineStop.style.height = "20px";
-              inlineStop.style.padding = "0 6px";
-              inlineStop.style.fontSize = "11px";
-              inlineStop.textContent = t("btn.stop");
-              inlineStop.disabled = Boolean(m.cancelling);
-              inlineStop.addEventListener("click", (ev) => {
-                ev.stopPropagation();
-                cancelActiveTask(m.reqId || null);
-              });
-              head.lastElementChild.prepend(inlineStop);
-            }
-            head.addEventListener("click", () => {
-              m.collapsed = !m.collapsed;
-              pBox.classList.toggle("collapsed", m.collapsed);
-              const toggleMark = head.lastElementChild.lastElementChild;
-              if (toggleMark) toggleMark.textContent = m.collapsed ? "+" : "−";
-            });
-            pBox.appendChild(head);
-
-            if (m.status === "working") {
-              const track = document.createElement("div");
-              track.className = "progress-bar-track";
-              track.innerHTML = `<div class="progress-bar-fill" style="width:${m.percent || 5}%;"></div>`;
-              pBox.appendChild(track);
-            }
-
-            // 结构化步骤清单卡片（截图同款：✓ 完成 / 四点脉动进行中 / 附带子指令主次区）
-            const list = document.createElement("div");
-            list.className = "progress-list";
-
-            const card = document.createElement("div");
-            card.className = "step-card";
-            const parsedLogs = (m.logs || []).map(parseProgressLine);
-
-            if (parsedLogs.length === 0) {
-              const waitRow = document.createElement("div");
-              waitRow.className = "step-row " + (m.status === "error" ? "err" : "active");
-              waitRow.innerHTML =
-                `<span class="step-row-left">${stepIconSvg(m.status === "error" ? "err" : "active")}<span class="step-label">${escapeHtml(ackState === "acked" ? t("ack.server") : t("ack.sending"))}</span></span>`;
-              card.appendChild(waitRow);
-            } else {
-              parsedLogs.forEach((step, sIdx) => {
-                const isLast = sIdx === parsedLogs.length - 1;
-                let stKind = "done";
-                if (isLast && m.status === "working") stKind = "active";
-                else if (isLast && (m.status === "error" || m.status === "cancelled")) stKind = "err";
-
-                const rowEl = document.createElement("div");
-                rowEl.className = `step-row ${stKind}`;
-                rowEl.title = step.text;
-                rowEl.innerHTML =
-                  `<span class="step-row-left">${stepIconSvg(stKind)}<span class="step-label">${escapeHtml(step.text)}</span></span>` +
-                  (step.time ? `<span class="step-time">${escapeHtml(step.time)}</span>` : "");
-                card.appendChild(rowEl);
-              });
-            }
-
-            if (steerEntries.length > 0) {
-              const subGroup = document.createElement("div");
-              subGroup.className = "step-sub-group";
-              const subHead = document.createElement("div");
-              subHead.className = "step-sub-head";
-              subHead.innerHTML =
-                `<span>${escapeHtml(t("ack.subCount"))}</span>` +
-                `<span class="fmt-tag">${steerEntries.length}${escapeHtml(t("ack.unit"))}</span>`;
-              subGroup.appendChild(subHead);
-
-              steerEntries.forEach((st) => {
-                const subRow = document.createElement("div");
-                subRow.className = "step-sub-row";
-                const icoKind = st.status === "done" ? "done" : (st.status === "failed" ? "err" : "active");
-                const pillCls = st.status === "sending" ? "sending" : (st.status === "failed" ? "failed" : "acked");
-                const pillTxt = st.status === "sending"
-                  ? t("ack.sending")
-                  : (st.status === "done" ? t("ack.done") : (st.status === "failed" ? t("prog.failed") : t("ack.injected")));
-                subRow.innerHTML =
-                  `<span class="msg-steer-left">${stepIconSvg(icoKind)}<span class="sb-item-steer-mark">↳</span><span class="msg-steer-text" title="${escapeHtml(st.text)}">${escapeHtml(st.text)}</span></span>` +
-                  `<span class="ack-pill ${pillCls}">${escapeHtml(pillTxt)}</span>`;
-                subGroup.appendChild(subRow);
-              });
-              card.appendChild(subGroup);
-            }
-
-            list.appendChild(card);
-            pBox.appendChild(list);
-            bubble.appendChild(pBox);
-          }
-
-          const embeddedHtml = !m.file && m.text ? extractEmbeddedHtml(m.text) : null;
-          const displayText = embeddedHtml ? embeddedHtml.textWithoutHtml : m.text;
-
-          if (displayText) {
-            const textEl = document.createElement("div");
-            textEl.className = "md-body";
-            textEl.innerHTML = renderMarkdown(displayText);
-            bubble.appendChild(textEl);
-          }
-
-          if (embeddedHtml) {
-            const card = document.createElement("div");
-            card.className = "file-card";
-            card.innerHTML = `
-              <div class="file-left">
-                <div class="file-badge fb-html">HTML</div>
-                <div class="file-info">
-                  <div class="file-name" title="${escapeHtml(embeddedHtml.title)}">${escapeHtml(embeddedHtml.title)}</div>
-                  <div class="file-meta">${escapeHtml(embeddedHtml.filename)} · ${escapeHtml(formatBytes(embeddedHtml.size))}</div>
-                </div>
-              </div>
-              <div class="file-actions"></div>
-            `;
-            const actWrap = card.querySelector(".file-actions");
-            const bView = document.createElement("button");
-            bView.className = "btn btn-sm btn-primary";
-            bView.textContent = t("btn.view");
-            bView.addEventListener("click", () => loadResultForMessage(m, true));
-            actWrap.appendChild(bView);
-
-            const bDl = document.createElement("button");
-            bDl.className = "btn btn-sm";
-            bDl.textContent = t("btn.download");
-            bDl.addEventListener("click", () => {
-              downloadBlob(new Blob([embeddedHtml.html], { type: "text/html; charset=utf-8" }), embeddedHtml.filename);
-            });
-            actWrap.appendChild(bDl);
-            bubble.appendChild(card);
-          } else if (m.file) {
-            const f = m.file;
-            const fmt = (f.format || f.filename.split(".").pop() || "file").toLowerCase();
-            const badgeCls = fmt === "pdf" ? "fb-pdf" : (fmt === "docx" ? "fb-docx" : "fb-html");
-            const card = document.createElement("div");
-            card.className = "file-card";
-            const statusStr = f.receiving
-              ? `${t("prog.receiving")} ${f.receivedChunks || 0}/${f.totalChunks || "?"}`
-              : formatBytes(f.size);
-
-            card.innerHTML = `
-              <div class="file-left">
-                <div class="file-badge ${badgeCls}">${escapeHtml(fmt.toUpperCase())}</div>
-                <div class="file-info">
-                  <div class="file-name" title="${escapeHtml(f.filename)}">${escapeHtml(f.filename)}</div>
-                  <div class="file-meta">${escapeHtml(statusStr)}</div>
-                </div>
-              </div>
-              <div class="file-actions"></div>
-            `;
-            const actWrap = card.querySelector(".file-actions");
-            if (!f.receiving) {
-              if (f.cached) {
-                const bView = document.createElement("button");
-                bView.className = "btn btn-sm btn-primary";
-                bView.textContent = t("btn.view");
-                bView.addEventListener("click", () => loadResultForMessage(m, true));
-                actWrap.appendChild(bView);
-
-                const bDl = document.createElement("button");
-                bDl.className = "btn btn-sm";
-                bDl.textContent = t("btn.download");
-                bDl.addEventListener("click", async () => {
-                  const rec = await localDb.getFile(f.file_id);
-                  if (rec) downloadBlob(rec.blob, rec.filename);
-                });
-                actWrap.appendChild(bDl);
-              } else {
-                const bFetch = document.createElement("button");
-                bFetch.className = "btn btn-sm btn-primary";
-                bFetch.textContent = t("btn.fetch");
-                bFetch.addEventListener("click", () => requestRemoteFile(f.file_id, m.id));
-                actWrap.appendChild(bFetch);
-              }
-            }
-            bubble.appendChild(card);
-          } else if (m.status === "done" && m.text) {
-            const rowAct = document.createElement("div");
-            rowAct.style.display = "flex";
-            rowAct.style.justifyContent = "flex-end";
-            const bView = document.createElement("button");
-            bView.className = "btn btn-sm";
-            bView.textContent = t("btn.view");
-            bView.addEventListener("click", () => loadResultForMessage(m, true));
-            rowAct.appendChild(bView);
-            bubble.appendChild(rowAct);
-          }
-        }
-
-        wrap.appendChild(meta);
-        wrap.appendChild(bubble);
-        row.appendChild(avatar);
-        row.appendChild(wrap);
-        feed.appendChild(row);
-      });
+      if (state.messages.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "chat-empty";
+        empty.textContent = t("chat.empty");
+        feed.appendChild(empty);
+      } else {
+        const frag = document.createDocumentFragment();
+        state.messages.forEach((m) => frag.appendChild(buildMessageRow(m)));
+        feed.appendChild(frag);
+      }
 
       updateTabBadges();
       renderHistorySidebar(true);
       if (autoScroll || atBottom) {
         scrollFeedBottom();
+      } else {
+        updateScrollBottomBtn();
       }
     }
 
     /* ==================== 7. MQTT 连接、签名发送与分片重组 ==================== */
     function connectBroker() {
       if (typeof window.mqtt === "undefined") {
-        showToast(t("err.noMqttLib"), 5000);
+        showToast(t("err.noMqttLib"), 5000, "danger");
         return;
       }
       if (!isCfgValid(state.cfg)) {
         openConfigModal();
         return;
       }
-      disconnectBroker();
+      state.manualDisconnect = false;
+      disconnectBroker(false);
 
       state.brokerState = "connecting";
       state.pcState = "unknown";
@@ -4486,7 +4757,6 @@
             const selEngEl = document.getElementById("selEngine");
             if (selEngEl) {
               selEngEl.value = state.pcDefaultEngine;
-              syncMobileOptsLabel();
             }
           }
           renderStatusStrip();
@@ -4509,7 +4779,8 @@
       });
     }
 
-    function disconnectBroker() {
+    function disconnectBroker(manual = true) {
+      if (manual) state.manualDisconnect = true;
       if (state.client) {
         const old = state.client;
         state.client = null;
@@ -4737,7 +5008,6 @@
         selFmtEl.value = item.outputFormat;
         localStorage.setItem(STORAGE_KEY_FMT, item.outputFormat);
       }
-      syncMobileOptsLabel();
       if (inputEl) {
         const existing = inputEl.value.trim();
         inputEl.value = existing ? `${item.text}\n${existing}` : item.text;
@@ -4795,8 +5065,8 @@
       const steerEntry = { text: item.text, status: "sending", ts: Date.now() };
       activeMsg.steers.push(steerEntry);
       activeMsg.collapsed = false;
-      localDb.putMsg(activeMsg);
-      renderChatFeed(true);
+      flushPutMsg(activeMsg);
+      patchMessageRow(activeMsg, true);
       renderHistorySidebar(false);
 
       const reqId = await sendSignedAction("steer", {
@@ -5052,8 +5322,8 @@
       msg.deliveryState = "acked";
       msg.logs.push(line);
       msg.percent = Math.max(Number(msg.percent) || 0, Number(pct) || 0);
-      localDb.putMsg(msg);
-      renderChatFeed(true);
+      schedulePutMsg(msg, 600);
+      patchMessageRow(msg, true);
     }
 
     function base64ToUint8Array(b64) {
@@ -5068,6 +5338,11 @@
       const fileId = pkt.file_id;
       if (!fileId) return;
 
+      const nowMs = Date.now();
+      for (const [k, v] of state.fileBuffers.entries()) {
+        if (nowMs - (v.updatedAt || 0) > 10 * 60 * 1000) state.fileBuffers.delete(k);
+      }
+
       let bufObj = state.fileBuffers.get(fileId);
       if (!bufObj) {
         bufObj = {
@@ -5079,10 +5354,12 @@
           size: pkt.size || 0,
           sha256: pkt.sha256 || "",
           total: pkt.total_chunks || 1,
-          chunks: new Map()
+          chunks: new Map(),
+          updatedAt: nowMs
         };
         state.fileBuffers.set(fileId, bufObj);
       }
+      bufObj.updatedAt = nowMs;
       bufObj.chunks.set(pkt.chunk_idx, pkt.data_b64 || "");
 
       const msg = findMsgByReqId(pkt.req_id);
@@ -5099,7 +5376,7 @@
           totalChunks: bufObj.total,
           cached: false
         };
-        renderChatFeed(false);
+        patchMessageRow(msg, false);
       }
 
       if (bufObj.chunks.size < bufObj.total) return;
@@ -5118,7 +5395,7 @@
 
       const actualSha = await sha256HexBytes(merged);
       if (bufObj.sha256 && actualSha !== bufObj.sha256.toLowerCase()) {
-        showToast(t("err.shaMismatch"), 5000);
+        showToast(t("err.shaMismatch"), 5000, "danger");
         return;
       }
 
@@ -5145,8 +5422,8 @@
           receiving: false,
           cached: true
         };
-        localDb.putMsg(msg);
-        renderChatFeed(false);
+        flushPutMsg(msg);
+        patchMessageRow(msg, false);
 
         // 若 resp 已先行到达，文件一落盘立即自动切到结果页呈现
         if (msg.pendingAutoOpen) {
@@ -5207,8 +5484,8 @@
         if (injected) {
           if (pending.steerEntry) pending.steerEntry.status = "injected";
           if (targetMsg) {
-            localDb.putMsg(targetMsg);
-            renderChatFeed(true);
+            flushPutMsg(targetMsg);
+            patchMessageRow(targetMsg, true);
             renderHistorySidebar(false);
           }
           return;
@@ -5275,13 +5552,15 @@
 
       msg.rttMs = state.lastRttMs;
       msg.cancelling = false;
+      progressSeenMap.delete(String(pkt.req_id || msg.id));
       if (pkt.code === 499) {
         msg.status = "cancelled";
         msg.collapsed = true;
         msg.text = pkt.msg || t("prog.cancelled");
         msg.pendingAutoOpen = false;
-        localDb.putMsg(msg);
-        renderChatFeed(true);
+        flushPutMsg(msg);
+        patchMessageRow(msg, true);
+        renderHistorySidebar(true);
         flushNextQueuedCommand();
         return;
       }
@@ -5305,8 +5584,9 @@
           msg.file = { ...pkt.data.file, receiving: true, cached: false };
         }
 
-        localDb.putMsg(msg);
-        renderChatFeed(true);
+        flushPutMsg(msg);
+        patchMessageRow(msg, true);
+        renderHistorySidebar(true);
 
         // 结果生成完毕：无附件或附件已缓存时，立即自动切换到「结果」页直览
         if (!hasFile || (msg.file && msg.file.cached)) {
@@ -5318,8 +5598,9 @@
       } else {
         msg.status = "error";
         msg.text = `[${pkt.code}] ${pkt.msg || "error"}`;
-        localDb.putMsg(msg);
-        renderChatFeed(true);
+        flushPutMsg(msg);
+        patchMessageRow(msg, true);
+        renderHistorySidebar(true);
         flushNextQueuedCommand();
       }
     }
@@ -5524,8 +5805,14 @@
       if (msgIdsToDelete.size > 0) {
         state.messages = state.messages.filter((m) => !msgIdsToDelete.has(m.id));
         for (const id of msgIdsToDelete) {
+          const tmr = msgPersistTimers.get(id);
+          if (tmr) { clearTimeout(tmr); msgPersistTimers.delete(id); }
+          progressSeenMap.delete(String(id));
           await localDb.deleteMsg(id);
         }
+      }
+      for (const rid of reqIdsToDelete) {
+        progressSeenMap.delete(String(rid));
       }
 
       for (const fid of fileIdsToDelete) {
@@ -5599,6 +5886,13 @@
       });
 
       const keptMsgs = state.messages.filter((m) => keepIds.has(m.id));
+      for (const [id, tmr] of msgPersistTimers.entries()) {
+        if (!keepIds.has(id)) {
+          clearTimeout(tmr);
+          msgPersistTimers.delete(id);
+        }
+      }
+      progressSeenMap.clear();
       await localDb.clearAll();
       for (const m of keptMsgs) {
         await localDb.putMsg(m);
@@ -5619,14 +5913,16 @@
       }
     }
 
+    let historyRenderSeq = 0;
+
     async function renderHistoryTable() {
+      const mySeq = ++historyRenderSeq;
       const kw = document.getElementById("histKeyword").value.trim().toLowerCase();
       const scope = document.getElementById("histScope").value;
       const timeMode = document.getElementById("histTimeFilter")?.value || "all";
       const statusMode = document.getElementById("histStatusFilter")?.value || "all";
       const bounds = getTimeFilterBounds(timeMode);
       const tbody = document.getElementById("histTbody");
-      tbody.innerHTML = "";
 
       let rows = [];
       if (scope === "remote") {
@@ -5674,11 +5970,20 @@
       }
 
       if (rows.length === 0) {
+        if (mySeq !== historyRenderSeq) return;
         tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--text-secondary);">—</td></tr>`;
         return;
       }
 
-      for (const item of rows) {
+      // 并发预取所有附件缓存状态，并在挂载前校验渲染代次，彻底消除异步竞态导致的重复行
+      const cachedFiles = await Promise.all(
+        rows.map((item) => (item.file && item.file.file_id ? localDb.getFile(item.file.file_id) : Promise.resolve(null)))
+      );
+      if (mySeq !== historyRenderSeq) return;
+
+      const frag = document.createDocumentFragment();
+      rows.forEach((item, idx) => {
+        const cached = cachedFiles[idx];
         const tr = document.createElement("tr");
         const fullPromptTip = item.steers && item.steers.length
           ? `${item.prompt}\n${item.steers.map((s) => `↳ ${s}`).join("\n")}`
@@ -5694,7 +5999,6 @@
         `;
         const cell = tr.querySelector(".file-cell");
         if (item.file && item.file.file_id) {
-          const cached = await localDb.getFile(item.file.file_id);
           if (cached) {
             const bView = document.createElement("button");
             bView.className = "btn btn-sm btn-primary";
@@ -5741,8 +6045,10 @@
           bDel.addEventListener("click", () => confirmDeleteHistoryItem(item));
           cell.appendChild(bDel);
         }
-        tbody.appendChild(tr);
-      }
+        frag.appendChild(tr);
+      });
+      tbody.innerHTML = "";
+      tbody.appendChild(frag);
     }
 
     /* ==================== 9B. 左侧历史问答导航栏（可悬浮 / 可嵌入 / 可显隐 / 拖拽调宽 / 滑动指示器） ==================== */
@@ -5986,6 +6292,15 @@
 
       const { items, total } = collectSidebarItems();
       if (countEl) countEl.textContent = items.length === total ? String(total) : `${items.length}/${total}`;
+      const resetBtn = document.getElementById("btnSbResetFilter");
+      if (resetBtn) {
+        const hasFilter = Boolean(
+          (document.getElementById("sbSearchInput")?.value || "").trim() ||
+          (document.getElementById("sbTimeFilter")?.value || "all") !== "all" ||
+          (document.getElementById("sbStatusFilter")?.value || "all") !== "all"
+        );
+        resetBtn.classList.toggle("show", hasFilter);
+      }
 
       let indEl = document.getElementById("sbIndicator");
       listEl.innerHTML = "";
@@ -6102,7 +6417,25 @@
       if (btnClose) btnClose.addEventListener("click", () => setSidebarOpen(false));
       if (backdrop) backdrop.addEventListener("click", () => setSidebarOpen(false));
       if (btnSync) btnSync.addEventListener("click", requestRemoteHistory);
-      if (searchInput) searchInput.addEventListener("input", () => renderHistorySidebar(true));
+      let sbSearchTimer = null;
+      if (searchInput) {
+        searchInput.addEventListener("input", () => {
+          clearTimeout(sbSearchTimer);
+          sbSearchTimer = setTimeout(() => renderHistorySidebar(true), 140);
+        });
+      }
+      const btnResetFilter = document.getElementById("btnSbResetFilter");
+      if (btnResetFilter) {
+        btnResetFilter.addEventListener("click", () => {
+          if (searchInput) searchInput.value = "";
+          if (timeFilter) timeFilter.value = "all";
+          if (statusFilter) statusFilter.value = "all";
+          if (dateFrom) dateFrom.value = "";
+          if (dateTo) dateTo.value = "";
+          if (dateRange) dateRange.classList.remove("open");
+          renderHistorySidebar(true);
+        });
+      }
       if (timeFilter) {
         timeFilter.addEventListener("change", () => {
           if (dateRange) dateRange.classList.toggle("open", timeFilter.value === "custom");
@@ -6247,22 +6580,42 @@
       if (stick) requestAnimationFrame(scrollFeedBottom);
     }
 
-    // 监听消息区高度收缩（如等候序列展开或窗口变矮），自动补偿贴底避免遮挡正在执行的命令
+    // 监听消息区滚动与高度收缩：控制回到底部浮标，并在队列展开时自动贴底防遮挡
     (function initFeedResizeStick() {
       const feed = document.getElementById("chatFeed");
-      if (!feed || typeof ResizeObserver === "undefined") return;
+      if (!feed) return;
       let prevHeight = feed.clientHeight;
       let pinnedBottom = true;
       feed.addEventListener("scroll", () => {
         pinnedBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 80;
+        updateScrollBottomBtn();
       }, { passive: true });
-      new ResizeObserver(() => {
-        const nextHeight = feed.clientHeight;
-        if (nextHeight < prevHeight && state.activeTab === "log" && (pinnedBottom || hasWorkingTask())) {
-          feed.scrollTop = feed.scrollHeight;
-        }
-        prevHeight = nextHeight;
-      }).observe(feed);
+      const btnBottom = document.getElementById("btnScrollBottom");
+      if (btnBottom) {
+        btnBottom.addEventListener("click", () => scrollFeedBottom(true));
+      }
+      if (typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(() => {
+          const nextHeight = feed.clientHeight;
+          if (nextHeight < prevHeight && state.activeTab === "log" && (pinnedBottom || hasWorkingTask())) {
+            feed.scrollTop = feed.scrollHeight;
+          }
+          prevHeight = nextHeight;
+          updateScrollBottomBtn();
+        }).observe(feed);
+      }
+
+      // 事件委托：日志与结果页中的 Markdown 代码块一键复制
+      const delegateCodeCopy = (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest(".code-copy-btn") : null;
+        if (!btn) return;
+        const wrap = btn.closest(".md-pre-wrap");
+        const codeEl = wrap ? wrap.querySelector("pre code") : null;
+        if (codeEl) copyTextWithFeedback(codeEl.textContent || "", btn);
+      };
+      feed.addEventListener("click", delegateCodeCopy);
+      const vp = document.getElementById("resultViewport");
+      if (vp) vp.addEventListener("click", delegateCodeCopy);
     })();
 
     // 分页按钮手动切换
@@ -6321,6 +6674,7 @@
     if (btnPrefsMenu && prefsPopover) {
       btnPrefsMenu.addEventListener("click", (e) => {
         e.stopPropagation();
+        setActionMenuOpen(false);
         setPrefsMenuOpen(!prefsPopover.classList.contains("open"));
       });
       prefsPopover.addEventListener("click", (e) => e.stopPropagation());
@@ -6329,8 +6683,6 @@
         if (e.key === "Escape") setPrefsMenuOpen(false);
       });
     }
-
-    function syncMobileOptsLabel() {}
 
     const selEngine = document.getElementById("selEngine");
     if (selEngine) {
@@ -6418,7 +6770,9 @@
       bytes.forEach((b) => { bin += String.fromCharCode(b); });
       const token = btoa(bin);
       document.getElementById("cfgToken").value = token;
-      if (navigator.clipboard) navigator.clipboard.writeText(token).catch(() => {});
+      copyTextWithFeedback(token).then((ok) => {
+        if (ok) showToast(t("btn.copied"), 1800, "ok");
+      });
     });
 
     document.getElementById("btnImportToken").addEventListener("click", () => {
@@ -6496,10 +6850,8 @@
       });
     }
 
-    // 点击输入区或发送指令 -> 自动切换到「日志」页
+    // 输入区保留当前页签，支持边看「结果」页边输入追问；正式发送时再自动切到「日志」页
     const chatInput = document.getElementById("chatInput");
-    chatInput.addEventListener("focus", () => switchTab("log"));
-    chatInput.addEventListener("click", () => switchTab("log"));
     chatInput.addEventListener("input", () => {
       resetInputHistoryCursor();
       autoResizeInput();
@@ -6576,7 +6928,11 @@
     document.getElementById("btnCloseHistory").addEventListener("click", () => {
       document.getElementById("historyModal").classList.remove("open");
     });
-    document.getElementById("histKeyword").addEventListener("input", renderHistoryTable);
+    let histSearchTimer = null;
+    document.getElementById("histKeyword").addEventListener("input", () => {
+      clearTimeout(histSearchTimer);
+      histSearchTimer = setTimeout(renderHistoryTable, 150);
+    });
     document.getElementById("histTimeFilter").addEventListener("change", renderHistoryTable);
     document.getElementById("histStatusFilter").addEventListener("change", renderHistoryTable);
     document.getElementById("histScope").addEventListener("change", renderHistoryTable);
@@ -6585,24 +6941,46 @@
       openConfirm(t("confirm.clearHist"), () => clearAllHistory(true));
     });
 
-    document.getElementById("btnConfirmCancel").addEventListener("click", () => {
+    function closeConfirmModal() {
       document.getElementById("confirmModal").classList.remove("open");
       state.confirmAction = null;
-    });
+    }
+
+    document.getElementById("btnConfirmCancel").addEventListener("click", closeConfirmModal);
     document.getElementById("btnConfirmOk").addEventListener("click", () => {
       const fn = state.confirmAction;
-      document.getElementById("confirmModal").classList.remove("open");
-      state.confirmAction = null;
+      closeConfirmModal();
       if (fn) fn();
     });
 
+    // 模态弹窗统一支持点遮罩背景与按 Esc 关闭
+    ["historyModal", "cfgModal", "confirmModal"].forEach((id) => {
+      const mask = document.getElementById(id);
+      if (!mask) return;
+      mask.addEventListener("click", (e) => {
+        if (e.target !== mask) return;
+        if (id === "confirmModal") closeConfirmModal();
+        else mask.classList.remove("open");
+      });
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (document.getElementById("confirmModal").classList.contains("open")) {
+        closeConfirmModal();
+      } else if (document.getElementById("cfgModal").classList.contains("open")) {
+        document.getElementById("cfgModal").classList.remove("open");
+      } else if (document.getElementById("historyModal").classList.contains("open")) {
+        document.getElementById("historyModal").classList.remove("open");
+      }
+    });
+
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && isCfgValid(state.cfg)) {
+      if (document.visibilityState === "visible" && !state.manualDisconnect && isCfgValid(state.cfg)) {
         if (!state.client || !state.client.connected) connectBroker();
       }
     });
     window.addEventListener("online", () => {
-      if (isCfgValid(state.cfg) && (!state.client || !state.client.connected)) connectBroker();
+      if (!state.manualDisconnect && isCfgValid(state.cfg) && (!state.client || !state.client.connected)) connectBroker();
     });
 
     /* ==================== 11. 初始化启动 ==================== */
@@ -6613,8 +6991,7 @@
       await localDb.init();
       state.messages = await localDb.getAllMsgs();
       applyI18n();
-      renderChatFeed(true);
-      renderHistorySidebar(true);
+      scrollFeedBottom();
 
       // 若已有历史完成结果，默认预加载最近一条至「结果」页（避免空态）
       const lastDone = state.messages.slice().reverse().find((m) => m.role === "pc" && m.status === "done");
