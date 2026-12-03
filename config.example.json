@@ -22,12 +22,24 @@
   },
   "llm": {
     "enabled": false,
-    "engine": "antigravity",
-    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-    "api_key": "",
-    "model": "gemini-4-hydrogen",
+    "engine": "deepseek",
     "max_turns": 6,
     "max_history_turns": 1024,
-    "timeout_sec": 120
+    "timeout_sec": 240,
+    "deepseek": {
+      "provider": "deepseek-official",
+      "api_key": "",
+      "model": "deepseek-flash",
+      "base_url": "",
+      "reasoning_effort": "high",
+      "permission_mode": "danger-full-access"
+    },
+    "antigravity": {
+      "api_key": "",
+      "model": "gemini-4-hydrogen",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "skills_paths": [],
+      "allow_shell": false
+    }
   }
 }

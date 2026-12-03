@@ -754,6 +754,200 @@ class TestRemoteControlProto(unittest.TestCase):
         self.assertIn("功率对比 (kW)", html_out)
         self.assertIn("callout-warn", html_out)
 
+    def test_dual_engine_config_and_cli_override(self) -> None:
+        from pc_agent import load_config, parse_cli_args
+
+        args_ds = parse_cli_args(["--engine", "deepseek", "--model", "deepseek-v4-pro"])
+        self.assertEqual(args_ds.engine, "deepseek")
+        self.assertEqual(args_ds.model, "deepseek-v4-pro")
+
+        args_ag = parse_cli_args(["custom.json", "-e", "antigravity"])
+        self.assertEqual(args_ag.config, "custom.json")
+        self.assertEqual(args_ag.engine, "antigravity")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "cfg.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "broker_host": "example.emqxsl.cn",
+                        "username": "u",
+                        "password": "p",
+                        "device_id": "pc01",
+                        "app_secret": "sec123",
+                        "llm": {
+                            "enabled": True,
+                            "engine": "antigravity",
+                            "deepseek": {"api_key": "sk-ds-fake", "model": "deepseek-flash"},
+                            "antigravity": {"api_key": "ag-fake", "model": "gemini-4-hydrogen"},
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            cfg1 = load_config(cfg_path, engine_override="deepseek", model_override="deepseek-v4-pro")
+            self.assertEqual(cfg1["llm"]["engine"], "deepseek")
+            self.assertEqual(cfg1["llm"]["deepseek"]["model"], "deepseek-v4-pro")
+            self.assertEqual(cfg1["llm"]["deepseek"]["api_key"], "sk-ds-fake")
+            # 不破坏另一引擎配置
+            self.assertEqual(cfg1["llm"]["antigravity"]["model"], "gemini-4-hydrogen")
+            self.assertEqual(cfg1["llm"]["antigravity"]["api_key"], "ag-fake")
+
+            cfg2 = load_config(cfg_path, engine_override="antigravity")
+            self.assertEqual(cfg2["llm"]["engine"], "antigravity")
+            self.assertEqual(cfg2["llm"]["antigravity"]["model"], "gemini-4-hydrogen")
+
+    def test_per_request_engine_override_two_way_routing(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = QinlingMCPBridge(
+                llm_cfg={
+                    "enabled": True,
+                    "engine": "deepseek",
+                    "deepseek": {"api_key": "sk-ds-fake", "model": "deepseek-flash"},
+                    "antigravity": {"api_key": "ag-fake", "model": "gemini-4-hydrogen"},
+                },
+                client_id="dual-user",
+                artifact_dir=Path(tmp) / "reports",
+                sessions_dir=Path(tmp) / "ag_sessions",
+                dsh_sessions_dir=Path(tmp) / "dsh_sessions",
+            )
+            self.assertEqual(bridge._resolve_llm_engine(), "deepseek")
+            self.assertEqual(bridge._resolve_llm_engine("antigravity"), "antigravity")
+            self.assertEqual(bridge._resolve_llm_engine("dsh"), "deepseek")
+            self.assertEqual(bridge._resolve_llm_engine("agy"), "antigravity")
+
+            called: list[str] = []
+
+            def fake_ds(user_text, steps, report_step, cancel_event=None):
+                called.append(f"deepseek:{user_text}")
+                return "DS答复", ReportContent(title=user_text, summary="DS答复"), steps
+
+            def fake_ag(user_text, steps, report_step, cancel_event=None):
+                called.append(f"antigravity:{user_text}")
+                return "AG答复", ReportContent(title=user_text, summary="AG答复"), steps
+
+            with patch.object(bridge, "_run_deepseek_agent", side_effect=fake_ds), patch.object(
+                bridge, "_run_antigravity_agent", side_effect=fake_ag
+            ):
+                r1, _, _ = bridge.handle_chat("查负荷", engine_override="deepseek")
+                r2, _, _ = bridge.handle_chat("查光伏", engine_override="antigravity")
+
+            self.assertEqual(r1, "DS答复")
+            self.assertEqual(r2, "AG答复")
+            self.assertEqual(called, ["deepseek:查负荷", "antigravity:查光伏"])
+
+            # 若显式指定未配置密钥的引擎，返回明确提示而非静默切换
+            bridge_only_ds = QinlingMCPBridge(
+                llm_cfg={
+                    "enabled": True,
+                    "engine": "deepseek",
+                    "deepseek": {"api_key": "sk-ds-fake", "model": "deepseek-flash"},
+                    "antigravity": {"api_key": "", "model": "gemini-4-hydrogen"},
+                }
+            )
+            tip, _, _ = bridge_only_ds.handle_chat("查负荷", engine_override="antigravity")
+            self.assertIn("未就绪", tip)
+            self.assertIn("antigravity", tip)
+
+    def test_deepseek_harness_runner_patch_and_mock_chat(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from mcp_bridge import DeepSeekHarnessSessionRunner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = QinlingMCPBridge(
+                mcp_dir="d:/qinling/mcp",
+                llm_cfg={
+                    "enabled": True,
+                    "engine": "deepseek",
+                    "deepseek": {
+                        "api_key": "sk-ds-fake",
+                        "model": "deepseek-flash",
+                        "reasoning_effort": "high",
+                    },
+                },
+                client_id="dsh-user",
+                artifact_dir=Path(tmp) / "reports",
+                dsh_sessions_dir=Path(tmp) / "dsh_sessions",
+            )
+            runner = DeepSeekHarnessSessionRunner(
+                bridge=bridge,
+                client_id="dsh-user",
+                artifact_dir=Path(tmp) / "reports",
+                sessions_dir=Path(tmp) / "dsh_sessions",
+            )
+
+            patch_path = runner._write_patch_file("秦岭测试系统指令")
+            parsed_patch = json.loads(patch_path.read_text(encoding="utf-8"))
+            self.assertIsInstance(parsed_patch, list)
+            ids = {item["id"] for item in parsed_patch}
+            self.assertIn("system-prompt", ids)
+            if Path("d:/qinling/mcp/server.py").exists():
+                self.assertIn("mcp-manager", ids)
+
+            class _FakeSession:
+                def run(self, text, on_notification=None, time_zone=None):
+                    if on_notification:
+                        on_notification(
+                            SimpleNamespace(
+                                method="session.event",
+                                payload={
+                                    "event": {
+                                        "type": "tool/call",
+                                        "data": {
+                                            "name": "mcp__qinling-energy-hub__hub_call_tool",
+                                            "arguments": '{"service":"scada","tool_name":"scada_get_overview","arguments":{}}',
+                                        },
+                                    }
+                                },
+                            )
+                        )
+                    # 模拟模型在工作目录写入可视化 HTML
+                    (runner.artifact_dir / "dashboard.html").write_text(
+                        "<!DOCTYPE html><html><body><h1>298.98 kW</h1></body></html>",
+                        encoding="utf-8",
+                    )
+                    return SimpleNamespace(
+                        final_response="当前常规负荷为 **298.98 kW**。",
+                        finish_reason="completed",
+                        events=[],
+                    )
+
+            class _FakeHarness:
+                def __init__(self, cfg) -> None:
+                    self.cfg = cfg
+
+                def start(self) -> None:
+                    return None
+
+                def start_session(self, sid: str):
+                    return _FakeSession()
+
+                def close(self) -> None:
+                    return None
+
+            progress_msgs: list[str] = []
+            with patch("deepseek_harness.DeepSeekHarness", _FakeHarness):
+                reply, trace, ws_html = runner.chat(
+                    "当前负荷多少？",
+                    "秦岭测试系统指令",
+                    lambda _s, m, _p: progress_msgs.append(m),
+                )
+
+            self.assertIn("298.98 kW", reply)
+            self.assertEqual(len(trace), 1)
+            self.assertEqual(trace[0][1], "scada.scada_get_overview")
+            self.assertTrue(any("scada.scada_get_overview" in m for m in progress_msgs))
+            self.assertIn("<h1>298.98 kW</h1>", ws_html)
+
+            # 重置会话递增 epoch
+            self.assertEqual(runner._read_epoch(), 1)
+            runner.reset_session()
+            self.assertEqual(runner._read_epoch(), 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -3,11 +3,11 @@
 """
 本机秦岭站 MCP 联邦桥接与自然语言 AI 编排器。
 
-支持双引擎：
+支持多引擎按输入参数自由切换（2 选 1 + 免 LLM 快捷指令）：
 1. 免 LLM 确定性快捷指令（零 API 费）：/巡检、/总览、/服务、/工具、/调用、/帮助。
-2. 自然语言 AI 模式（OpenAI 兼容 Chat Completions + Tool Calling）：
-   基于 httpx 在电脑端调用大模型，自动发现并调用 d:/qinling/mcp 下的 12 个官方 MCP 服务
-   与 6 个本地只读兜底工具，每步实时通过 emit_progress 向手机推送过程日志。
+2. DeepSeek Harness 引擎（官方 deepseek-harness-sdk + DeepSeek 模型，挂载本机 qinling-energy-hub MCP 网关）。
+3. Google Antigravity 引擎（官方 google-antigravity SDK + Gemini 模型，进程内注入 12 个官方 MCP 服务）。
+4. OpenAI 兼容 HTTP 回退引擎（httpx Chat Completions + Tool Calling）。
 """
 
 from __future__ import annotations
@@ -381,6 +381,30 @@ def is_antigravity_sdk_available() -> bool:
         return False
 
 
+def is_deepseek_harness_available() -> bool:
+    """检查当前 Python 环境是否已安装官方 deepseek-harness-sdk。"""
+    try:
+        return importlib.util.find_spec("deepseek_harness") is not None
+    except Exception:
+        return False
+
+
+def normalize_engine_name(raw: Optional[str]) -> str:
+    """将外部传入的引擎标识统一规范化为 deepseek / antigravity / openai_compat / auto / ''。"""
+    val = str(raw or "").strip().lower()
+    if not val:
+        return ""
+    if val in {"deepseek", "dsh", "deepseek_harness", "deepseek-harness", "harness"}:
+        return "deepseek"
+    if val in {"antigravity", "agy", "gemini", "sdk"}:
+        return "antigravity"
+    if val in {"openai", "openai_compat", "httpx"}:
+        return "openai_compat"
+    if val in {"auto", "default"}:
+        return "auto"
+    return ""
+
+
 def _default_skills_paths(configured: Optional[List[str]] = None) -> List[str]:
     """收集本机存在的 Antigravity Skills 目录（如 web-ui-design / web-ui-i18n）。"""
     candidates: List[Path] = []
@@ -592,10 +616,10 @@ class AntigravitySessionRunner:
         from google.antigravity import Agent, CapabilitiesConfig, LocalAgentConfig
         from google.antigravity.types import BuiltinTools, SessionContinuationMode
 
-        llm_cfg = self.bridge.llm_cfg
-        api_key = str(llm_cfg.get("api_key", "")).strip()
-        model = str(llm_cfg.get("model", "")).strip() or "gemini-2.5-flash"
-        skills_paths = _default_skills_paths(llm_cfg.get("skills_paths"))
+        ag_cfg = self.bridge.get_engine_config("antigravity")
+        api_key = str(ag_cfg.get("api_key", "")).strip()
+        model = str(ag_cfg.get("model", "")).strip() or "gemini-2.5-flash"
+        skills_paths = _default_skills_paths(ag_cfg.get("skills_paths"))
 
         disabled = [
             BuiltinTools.ASK_QUESTION,
@@ -605,7 +629,7 @@ class AntigravitySessionRunner:
             BuiltinTools.RUN_WORKFLOW,
         ]
         # 默认禁用任意终端执行，保证远程安全；仍保留文件创建/编辑/查阅及全部 MCP 能力
-        if not bool(llm_cfg.get("allow_shell", False)):
+        if not bool(ag_cfg.get("allow_shell", False)):
             disabled.append(BuiltinTools.RUN_COMMAND)
 
         def _make_config(target_cid: str, sys_text: str, mode: Any) -> Any:
@@ -713,7 +737,7 @@ class AntigravitySessionRunner:
         before_html = self._snapshot_html_files()
         self._turn_tool_calls = 0
 
-        model = str(self.bridge.llm_cfg.get("model", "")).strip() or "antigravity"
+        model = str(self.bridge.get_engine_config("antigravity").get("model", "")).strip() or "antigravity"
         report_step("thinking", f"Google Antigravity 思考与编排中（{model}）...", 25)
 
         tool_trace_rows: List[List[str]] = []
@@ -840,8 +864,385 @@ class AntigravitySessionRunner:
             self._thread = None
 
 
+class DeepSeekHarnessSessionRunner:
+    """
+    基于官方 deepseek-harness-sdk 的常驻隔离后端引擎：
+    - 每个 client_id 独占 1 个隔离的 DSH_HOME 与常驻 DeepSeekHarness 子进程，零串台；
+    - 通过 --patch 配置文件自动挂载本机 qinling-energy-hub MCP 网关与秦岭系统指令；
+    - 原生支持 session_id 持久化与跨重启恢复，支持 /新对话 递增 epoch 开启全新会话；
+    - 支持实时通知进度转发、用户秒级中止、超时强停自愈与工作目录可视化 HTML 产物捕获。
+    """
+
+    def __init__(
+        self,
+        *,
+        bridge: "QinlingMCPBridge",
+        client_id: str,
+        artifact_dir: Path,
+        sessions_dir: Path,
+    ) -> None:
+        self.bridge = bridge
+        self.client_id = (client_id or "default").strip() or "default"
+        safe_cid = re.sub(r"[^A-Za-z0-9_-]+", "_", self.client_id) or "default"
+        self._safe_cid = safe_cid
+        self.artifact_dir = Path(artifact_dir)
+        self.sessions_dir = Path(sessions_dir)
+        self.dsh_home = self.sessions_dir / safe_cid
+        self.artifact_dir.mkdir(parents=True, exist_ok=True)
+        self.dsh_home.mkdir(parents=True, exist_ok=True)
+
+        self._epoch_file = self.dsh_home / "epoch.json"
+        self._patch_file = self.dsh_home / "qinling_patch.yml"
+        self._op_lock = threading.Lock()
+        self._harness_lock = threading.Lock()
+        self._harness: Any = None
+        self._session: Any = None
+        self._active_sid: str = ""
+        self._active_signature: str = ""
+        self._aborted_by_user: bool = False
+        self._timed_out: bool = False
+
+    def _read_epoch(self) -> int:
+        try:
+            if self._epoch_file.exists():
+                data = json.loads(self._epoch_file.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return max(1, int(data.get("epoch", 1)))
+        except Exception:
+            pass
+        return 1
+
+    def _bump_epoch(self) -> int:
+        next_epoch = self._read_epoch() + 1
+        self._epoch_file.write_text(
+            json.dumps({"epoch": next_epoch}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return next_epoch
+
+    def _session_id(self) -> str:
+        return f"qinling-{self._safe_cid}-v{self._read_epoch()}"
+
+    def _resolve_mcp_command(self) -> Tuple[str, List[str], str, Dict[str, str]]:
+        """构造挂载本机 qinling-energy-hub MCP 网关的 stdio 启动参数与隔离环境变量。"""
+        mcp_dir = self.bridge.mcp_dir.resolve()
+        server_py = mcp_dir / "server.py"
+        venv_py = (
+            mcp_dir / ".venv" / "Scripts" / "python.exe"
+            if os.name == "nt"
+            else mcp_dir / ".venv" / "bin" / "python"
+        )
+        py_cmd = str(venv_py if venv_py.exists() else Path(sys.executable))
+        env_map: Dict[str, str] = {
+            "QINLING_MCP_ALLOW_CONTROL": "true" if self.bridge.allow_control else "false",
+        }
+        try:
+            ws_dir = str(self.bridge.workspace_dir)
+            if ws_dir:
+                env_map["QINLING_WORKSPACE_DIR"] = ws_dir
+        except Exception:
+            ws_env = os.getenv("QINLING_WORKSPACE_DIR", "").strip()
+            if ws_env:
+                env_map["QINLING_WORKSPACE_DIR"] = ws_env
+        if self.bridge.mcp_config_path:
+            env_map["QINLING_MCP_CONFIG"] = self.bridge.mcp_config_path
+        return py_cmd, [str(server_py)], str(mcp_dir), env_map
+
+    def _write_patch_file(self, system_prompt: str) -> Path:
+        """动态写入 DeepSeek Harness --patch 覆盖文件（挂载本机 MCP + 注入系统指令）。"""
+        py_cmd, py_args, mcp_cwd, mcp_env = self._resolve_mcp_command()
+        mcp_server_py = Path(py_args[0])
+        patch_entries: List[Dict[str, Any]] = []
+        if mcp_server_py.exists():
+            patch_entries.append(
+                {
+                    "id": "mcp-manager",
+                    "config": {
+                        "servers": {
+                            "qinling-energy-hub": {
+                                "transport": "stdio",
+                                "command": py_cmd,
+                                "args": py_args,
+                                "cwd": mcp_cwd,
+                                "env": mcp_env,
+                                "enabled": True,
+                                "startupTimeoutMs": 30000,
+                                "toolCallTimeoutMs": 90000,
+                                "toolLoading": "eager",
+                            }
+                        }
+                    },
+                }
+            )
+        patch_entries.append(
+            {
+                "id": "system-prompt",
+                "config": {
+                    "personaPrefix": system_prompt,
+                },
+            }
+        )
+        # YAML 1.2 完全兼容 JSON 数组，避免 Windows 路径反斜杠与多行文本转义风险
+        self._patch_file.write_text(
+            json.dumps(patch_entries, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return self._patch_file
+
+    def _force_close_harness(self) -> None:
+        with self._harness_lock:
+            harness = self._harness
+            self._harness = None
+            self._session = None
+            self._active_sid = ""
+            self._active_signature = ""
+        if harness is not None:
+            try:
+                harness.close()
+            except Exception:
+                pass
+
+    def _ensure_session(self, system_prompt: str, report_step: ProgressCallback) -> Any:
+        ds_cfg = self.bridge.get_engine_config("deepseek")
+        api_key = str(ds_cfg.get("api_key", "")).strip()
+        model = str(ds_cfg.get("model", "")).strip() or "deepseek-flash"
+        provider = str(ds_cfg.get("provider", "")).strip() or "deepseek-official"
+        base_url = str(ds_cfg.get("base_url", "")).strip() or None
+        reasoning_effort = str(ds_cfg.get("reasoning_effort", "")).strip() or None
+        max_tokens_raw = ds_cfg.get("max_tokens")
+        max_tokens = int(max_tokens_raw) if isinstance(max_tokens_raw, int) and max_tokens_raw > 0 else None
+        permission_mode = str(ds_cfg.get("permission_mode", "")).strip() or "danger-full-access"
+
+        sid = self._session_id()
+        sig = f"{provider}|{model}|{base_url or ''}|{reasoning_effort or ''}|{max_tokens or ''}|{permission_mode}"
+
+        if self._harness is not None and self._session is not None and self._active_sid == sid and self._active_signature == sig:
+            return self._session
+
+        self._force_close_harness()
+        patch_path = self._write_patch_file(system_prompt)
+
+        from deepseek_harness import DeepSeekHarness, DeepSeekHarnessConfig
+
+        report_step("starting", f"正在启动本机 DeepSeek Harness 引擎（{model}）...", 12)
+        cfg = DeepSeekHarnessConfig(
+            provider=provider,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            max_tokens=max_tokens,
+            api_key=api_key or None,
+            base_url=base_url,
+            cwd=str(self.artifact_dir.resolve()),
+            dsh_home=str(self.dsh_home.resolve()),
+            patches=(str(patch_path.resolve()),),
+            env={"DSH_PERMISSION_MODE": permission_mode},
+            initialize_timeout_seconds=45.0,
+        )
+        harness = DeepSeekHarness(cfg)
+        harness.start()
+
+        # 优先恢复已有持久化会话，失败则开启新会话（坏会话自动自愈）
+        session_obj = None
+        persisted_dir = self.dsh_home / "sessions"
+        has_saved = persisted_dir.exists() and any(sid in p.name for p in persisted_dir.glob("*"))
+        if has_saved:
+            try:
+                session_obj = harness.resume_session(sid)
+            except Exception:
+                session_obj = None
+        if session_obj is None:
+            try:
+                session_obj = harness.start_session(sid)
+            except Exception:
+                self._bump_epoch()
+                sid = self._session_id()
+                report_step("starting", "历史 DeepSeek 会话恢复异常，正在自动切换全新会话自愈...", 16)
+                session_obj = harness.start_session(sid)
+
+        with self._harness_lock:
+            self._harness = harness
+            self._session = session_obj
+            self._active_sid = sid
+            self._active_signature = sig
+        return session_obj
+
+    def _snapshot_html_files(self) -> Dict[Path, Tuple[int, int]]:
+        snap: Dict[Path, Tuple[int, int]] = {}
+        if not self.artifact_dir.exists():
+            return snap
+        for f in self.artifact_dir.glob("*.html"):
+            if f.name.startswith("rpt_"):
+                continue
+            try:
+                st = f.stat()
+                snap[f] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                continue
+        return snap
+
+    def _find_updated_html(self, before: Dict[Path, Tuple[int, int]]) -> str:
+        after = self._snapshot_html_files()
+        changed: List[Tuple[int, Path]] = []
+        for path, meta in after.items():
+            if path not in before or before[path] != meta:
+                changed.append((meta[0], path))
+        if not changed:
+            return ""
+        changed.sort(key=lambda item: item[0], reverse=True)
+        try:
+            return changed[0][1].read_text(encoding="utf-8")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _format_tool_label(raw_name: str, raw_args: Any) -> Tuple[str, str]:
+        name = str(raw_name or "tool")
+        short_name = name.split("__")[-1] if "__" in name else name
+        parsed_args: Any = raw_args
+        if isinstance(raw_args, str):
+            try:
+                parsed_args = json.loads(raw_args)
+            except Exception:
+                parsed_args = raw_args
+        label = short_name
+        if short_name == "hub_call_tool" and isinstance(parsed_args, dict) and parsed_args.get("service"):
+            tn = parsed_args.get("tool_name") or parsed_args.get("target_tool")
+            if tn:
+                label = f"{parsed_args['service']}.{tn}"
+        arg_preview = (
+            _truncate_json(parsed_args, 160).replace("\n", " ")
+            if isinstance(parsed_args, (dict, list))
+            else str(parsed_args or "")[:160]
+        )
+        return label, arg_preview
+
+    def abort(self) -> bool:
+        """立即中止当前正在运行的 DeepSeek Harness 子进程。"""
+        self._aborted_by_user = True
+        with self._harness_lock:
+            has_running = self._harness is not None
+        if has_running:
+            self._force_close_harness()
+            return True
+        return False
+
+    def chat(
+        self,
+        user_text: str,
+        system_prompt: str,
+        report_step: ProgressCallback,
+        timeout_sec: float = 240.0,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Tuple[str, List[List[str]], str]:
+        _check_cancelled(cancel_event)
+        with self._op_lock:
+            _check_cancelled(cancel_event)
+            self._aborted_by_user = False
+            self._timed_out = False
+
+            session = self._ensure_session(system_prompt, report_step)
+            before_html = self._snapshot_html_files()
+            model = str(self.bridge.get_engine_config("deepseek").get("model", "")).strip() or "deepseek-flash"
+            report_step("thinking", f"DeepSeek Harness 思考与编排中（{model}）...", 25)
+
+            tool_trace_rows: List[List[str]] = []
+            call_idx = {"n": 0}
+            done_event = threading.Event()
+            deadline = time.monotonic() + max(30.0, float(timeout_sec))
+
+            def _watchdog() -> None:
+                while not done_event.wait(0.15):
+                    if cancel_event is not None and cancel_event.is_set():
+                        self._aborted_by_user = True
+                        self._force_close_harness()
+                        return
+                    if time.monotonic() >= deadline:
+                        self._timed_out = True
+                        self._force_close_harness()
+                        return
+
+            watcher = threading.Thread(
+                target=_watchdog,
+                name=f"dsh-wd-{self._safe_cid[:12]}",
+                daemon=True,
+            )
+            watcher.start()
+
+            def _on_notification(notif: Any) -> None:
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                if getattr(notif, "method", "") != "session.event":
+                    return
+                payload = getattr(notif, "payload", None)
+                if not isinstance(payload, dict):
+                    return
+                ev = payload.get("event")
+                if not isinstance(ev, dict):
+                    return
+                ev_type = ev.get("type")
+                if ev_type == "tool/call":
+                    data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+                    call_idx["n"] += 1
+                    label, preview = self._format_tool_label(data.get("name", ""), data.get("arguments"))
+                    pct = min(82, 28 + call_idx["n"] * 8)
+                    try:
+                        report_step("tool_call", f"DeepSeek Harness 调用: {label}", pct)
+                    except TaskCancelledError:
+                        self._aborted_by_user = True
+                        self._force_close_harness()
+                        return
+                    tool_trace_rows.append([str(call_idx["n"]), label, "已调用", preview])
+
+            try:
+                result = session.run(
+                    user_text,
+                    on_notification=_on_notification,
+                    time_zone="Asia/Shanghai",
+                )
+            except Exception as exc:
+                if self._aborted_by_user or (cancel_event is not None and cancel_event.is_set()):
+                    raise TaskCancelledError("任务已被用户中止") from exc
+                if self._timed_out:
+                    raise TimeoutError(f"DeepSeek Harness 执行超时（>{int(timeout_sec)}s），已自动重置会话") from exc
+                self._force_close_harness()
+                raise
+            finally:
+                done_event.set()
+                watcher.join(timeout=1.0)
+
+            if self._aborted_by_user or (cancel_event is not None and cancel_event.is_set()):
+                raise TaskCancelledError("任务已被用户中止")
+            if self._timed_out:
+                raise TimeoutError(f"DeepSeek Harness 执行超时（>{int(timeout_sec)}s）")
+
+            finish = getattr(result, "finish_reason", None)
+            raw_reply = str(getattr(result, "final_response", "") or "").strip()
+            if finish == "error" and not raw_reply:
+                err_msg = "DeepSeek Harness 执行异常"
+                for ev in reversed(getattr(result, "events", []) or []):
+                    if isinstance(ev, dict) and ev.get("type") == "turn/end":
+                        reason = (ev.get("data") or {}).get("reason") or {}
+                        err_obj = reason.get("error") or {}
+                        if isinstance(err_obj, dict) and err_obj.get("message"):
+                            err_msg = f"DeepSeek Harness 执行失败: {err_obj['message']}"
+                            break
+                raise RuntimeError(err_msg)
+
+            workspace_html = self._find_updated_html(before_html)
+            return raw_reply, tool_trace_rows, workspace_html
+
+    def reset_session(self) -> None:
+        with self._op_lock:
+            self._force_close_harness()
+            self._bump_epoch()
+
+    def close(self) -> None:
+        with self._op_lock:
+            self._force_close_harness()
+
+
 class QinlingMCPBridge:
-    """进程内直连 d:/qinling/mcp 的轻量桥接器，支持免 LLM 指令、按会话隔离的多轮上下文及 Antigravity/OpenAI 双引擎编排。"""
+    """进程内直连 d:/qinling/mcp 的轻量桥接器，支持免 LLM 指令、按会话隔离的多轮上下文及 DeepSeek Harness / Antigravity 双引擎 2 选 1 编排。"""
 
     RESET_CONTEXT_CMDS = {"/新对话", "/清空上下文", "/reset", "/clear"}
 
@@ -854,6 +1255,7 @@ class QinlingMCPBridge:
         client_id: str = "default",
         artifact_dir: Optional[str | Path] = None,
         sessions_dir: Optional[str | Path] = None,
+        dsh_sessions_dir: Optional[str | Path] = None,
     ) -> None:
         self.mcp_dir = Path(mcp_dir)
         self.mcp_config_path = mcp_config_path.strip()
@@ -863,6 +1265,7 @@ class QinlingMCPBridge:
         base_data = Path(__file__).resolve().parent / "data"
         self.artifact_dir = Path(artifact_dir) if artifact_dir else (base_data / "reports" / self.client_id)
         self.sessions_dir = Path(sessions_dir) if sessions_dir else (base_data / "ag_sessions")
+        self.dsh_sessions_dir = Path(dsh_sessions_dir) if dsh_sessions_dir else (base_data / "dsh_sessions")
 
         self._loaded = False
         self._load_error: Optional[str] = None
@@ -872,11 +1275,17 @@ class QinlingMCPBridge:
         self._chat_history: List[Dict[str, str]] = []
         self._max_history_turns = max(1, min(int(self.llm_cfg.get("max_history_turns", 1024)), 4096))
         self._ag_runner: Optional[AntigravitySessionRunner] = None
+        self._dsh_runner: Optional[DeepSeekHarnessSessionRunner] = None
         self._http_lock = threading.Lock()
         self._active_http_clients: Set[Any] = set()
 
     def abort_active(self) -> None:
-        """立即中断当前会话正在进行的 Antigravity 协程或 OpenAI 兼容 HTTP 请求。"""
+        """立即中断当前会话正在进行的 DeepSeek Harness、Antigravity 协程或 OpenAI 兼容 HTTP 请求。"""
+        if self._dsh_runner is not None:
+            try:
+                self._dsh_runner.abort()
+            except Exception:
+                pass
         if self._ag_runner is not None:
             try:
                 self._ag_runner.abort()
@@ -939,16 +1348,21 @@ class QinlingMCPBridge:
                 self._chat_history = self._chat_history[-max_msgs:]
 
     def clear_history(self) -> int:
-        """清空当前用户上下文（同时重置 Antigravity 持久会话），返回清除的对话轮数。"""
+        """清空当前用户上下文（同时重置 DeepSeek Harness 与 Antigravity 持久会话），返回清除的对话轮数。"""
         with self._history_lock:
             turns = len(self._chat_history) // 2
             self._chat_history.clear()
+        if self._dsh_runner is not None:
+            self._dsh_runner.reset_session()
         if self._ag_runner is not None:
             self._ag_runner.reset_session()
         return turns
 
     def close(self) -> None:
-        """释放常驻 Antigravity 后端会话资源。"""
+        """释放常驻 DeepSeek Harness 与 Antigravity 后端会话资源。"""
+        if self._dsh_runner is not None:
+            self._dsh_runner.close()
+            self._dsh_runner = None
         if self._ag_runner is not None:
             self._ag_runner.close()
             self._ag_runner = None
@@ -1068,9 +1482,11 @@ class QinlingMCPBridge:
         user_text: str,
         emit_progress: ProgressCallback = _noop_progress,
         cancel_event: Optional[threading.Event] = None,
+        engine_override: Optional[str] = None,
     ) -> Tuple[str, ReportContent, List[str]]:
         """
         执行用户发来的聊天消息，返回 (简要回复文本, ReportContent, 过程日志列表)。
+        支持通过 engine_override ('deepseek' / 'antigravity' / 'openai_compat') 按请求动态切换引擎。
         """
         text = (user_text or "").strip()
         steps: List[str] = []
@@ -1105,9 +1521,30 @@ class QinlingMCPBridge:
             self.append_history(text, reply)
             return reply, rep, st
 
-        # 2. 已启用且配置了 API Key 时，走自然语言 LLM + MCP Tool-Calling 编排（携带多轮上下文）
-        if self._is_llm_ready():
-            reply, rep, st = self._run_llm_agent(text, steps, report_step, cancel_event=cancel_event)
+        # 2. 已启用且目标引擎就绪时，走自然语言 Agent + MCP 编排（支持 2 选 1 实时切换）
+        requested_engine = normalize_engine_name(engine_override)
+        if requested_engine and requested_engine != "auto" and self.llm_cfg.get("enabled") and not self.is_engine_ready(requested_engine):
+            avail = self.get_available_engines()
+            avail_str = " / ".join(avail) if avail else "无"
+            tip = f"指定引擎 '{requested_engine}' 未就绪（请检查对应 SDK 安装与 API Key 配置；当前可用引擎：{avail_str}）。"
+            report_step("error", tip, 100)
+            rep = ReportContent(
+                title="引擎不可用",
+                subtitle=socket.gethostname(),
+                summary=tip,
+                sections=[ReportSection(heading="状态说明", paragraphs=[tip])],
+                steps=[],
+            )
+            return tip, rep, steps
+
+        if self._is_llm_ready(engine_override=engine_override):
+            reply, rep, st = self._run_llm_agent(
+                text,
+                steps,
+                report_step,
+                cancel_event=cancel_event,
+                engine_override=engine_override,
+            )
             _check_cancelled(cancel_event)
             self.append_history(text, reply)
             return reply, rep, st
@@ -1465,53 +1902,135 @@ class QinlingMCPBridge:
         )
         return summary, rep, steps
 
-    # ==================== 双引擎智能编排器（Google Antigravity / OpenAI 兼容） ====================
+    # ==================== 多引擎智能编排器（DeepSeek Harness / Google Antigravity / OpenAI 兼容） ====================
 
-    def _resolve_llm_engine(self) -> str:
-        raw = str(self.llm_cfg.get("engine", "auto")).strip().lower()
-        if raw in {"antigravity", "agy", "sdk"}:
-            return "antigravity"
-        if raw in {"openai", "openai_compat", "httpx"}:
-            return "openai_compat"
-        # auto 模式：已安装 google-antigravity 且指向 Google Gemini（或未指定非 Google 网关）时优先用 Antigravity 满血引擎
-        base_url = str(self.llm_cfg.get("base_url", "")).strip().lower()
+    def get_engine_config(self, engine: str) -> Dict[str, Any]:
+        """
+        提取指定引擎的独立配置字典，向后兼容旧版扁平 llm 配置结构。
+        """
+        norm = normalize_engine_name(engine) or engine
+        root = self.llm_cfg if isinstance(self.llm_cfg, dict) else {}
+        sub = root.get(norm) if isinstance(root.get(norm), dict) else {}
+        root_engine = normalize_engine_name(root.get("engine"))
+
+        if norm == "deepseek":
+            fallback_top = root_engine == "deepseek"
+            api_key = str(sub.get("api_key") or (root.get("api_key") if fallback_top else "") or "").strip()
+            model = str(sub.get("model") or (root.get("model") if fallback_top else "") or "deepseek-flash").strip()
+            provider = str(sub.get("provider") or "deepseek-official").strip()
+            base_url = str(sub.get("base_url") or "").strip()
+            reasoning_effort = str(sub.get("reasoning_effort") or root.get("reasoning_effort") or "").strip()
+            max_tokens = sub.get("max_tokens")
+            permission_mode = str(sub.get("permission_mode") or "danger-full-access").strip()
+            timeout_sec = float(sub.get("timeout_sec") or root.get("timeout_sec", 240))
+            return {
+                "provider": provider,
+                "api_key": api_key,
+                "model": model,
+                "base_url": base_url,
+                "reasoning_effort": reasoning_effort,
+                "max_tokens": max_tokens,
+                "permission_mode": permission_mode,
+                "timeout_sec": timeout_sec,
+            }
+
+        if norm == "antigravity":
+            fallback_top = root_engine in {"", "auto", "antigravity"}
+            api_key = str(sub.get("api_key") or (root.get("api_key") if fallback_top else "") or "").strip()
+            model = str(sub.get("model") or (root.get("model") if fallback_top else "") or "gemini-2.5-flash").strip()
+            base_url = str(sub.get("base_url") or (root.get("base_url") if fallback_top else "") or "").strip()
+            skills_paths = sub.get("skills_paths") if isinstance(sub.get("skills_paths"), list) else root.get("skills_paths")
+            allow_shell = bool(sub["allow_shell"]) if "allow_shell" in sub else bool(root.get("allow_shell", False))
+            timeout_sec = float(sub.get("timeout_sec") or root.get("timeout_sec", 240))
+            return {
+                "api_key": api_key,
+                "model": model,
+                "base_url": base_url,
+                "skills_paths": skills_paths if isinstance(skills_paths, list) else [],
+                "allow_shell": allow_shell,
+                "timeout_sec": timeout_sec,
+            }
+
+        # openai_compat 回退配置
+        return {
+            "base_url": str(sub.get("base_url") or root.get("base_url") or "").strip(),
+            "api_key": str(sub.get("api_key") or root.get("api_key") or "").strip(),
+            "model": str(sub.get("model") or root.get("model") or "").strip(),
+            "max_turns": int(sub.get("max_turns") or root.get("max_turns", 6)),
+            "timeout_sec": float(sub.get("timeout_sec") or root.get("timeout_sec", 120)),
+            "reasoning_effort": str(sub.get("reasoning_effort") or root.get("reasoning_effort") or "").strip(),
+        }
+
+    def is_engine_ready(self, engine: str) -> bool:
+        """检查指定引擎是否已安装对应运行时并具备有效 API Key 与模型名。"""
+        norm = normalize_engine_name(engine) or engine
+        if norm == "deepseek":
+            cfg = self.get_engine_config("deepseek")
+            return bool(is_deepseek_harness_available() and cfg["api_key"] and cfg["model"])
+        if norm == "antigravity":
+            cfg = self.get_engine_config("antigravity")
+            return bool(is_antigravity_sdk_available() and cfg["api_key"] and cfg["model"])
+        if norm == "openai_compat":
+            cfg = self.get_engine_config("openai_compat")
+            return bool(cfg["base_url"] and cfg["api_key"] and cfg["model"])
+        return False
+
+    def get_available_engines(self) -> List[str]:
+        """返回当前主机已就绪且可切换的 Agent 引擎清单。"""
+        ready: List[str] = []
+        for candidate in ("deepseek", "antigravity"):
+            if self.is_engine_ready(candidate):
+                ready.append(candidate)
+        return ready
+
+    def _resolve_llm_engine(self, engine_override: Optional[str] = None) -> str:
+        """按『单次输入参数 > 全局配置 engine > auto 自动探测』解析最终执行引擎。"""
+        override = normalize_engine_name(engine_override)
+        if override and override != "auto":
+            return override
+
+        raw = normalize_engine_name(self.llm_cfg.get("engine", "auto")) or "auto"
+        if raw != "auto":
+            return raw
+
+        # auto 模式：优先使用已就绪的 DeepSeek Harness 或 Google Antigravity
+        if self.is_engine_ready("deepseek"):
+            return "deepseek"
+        base_url = str(self.get_engine_config("antigravity").get("base_url", "")).strip().lower()
         is_google = (not base_url) or ("googleapis.com" in base_url)
-        if is_google and is_antigravity_sdk_available():
+        if is_google and self.is_engine_ready("antigravity"):
             return "antigravity"
         return "openai_compat"
 
-    def _is_llm_ready(self) -> bool:
+    def _is_llm_ready(self, engine_override: Optional[str] = None) -> bool:
         if not self.llm_cfg.get("enabled"):
             return False
-        engine = self._resolve_llm_engine()
-        if engine == "antigravity":
-            return bool(
-                is_antigravity_sdk_available()
-                and str(self.llm_cfg.get("api_key", "")).strip()
-                and str(self.llm_cfg.get("model", "")).strip()
-            )
-        return bool(
-            str(self.llm_cfg.get("base_url", "")).strip()
-            and str(self.llm_cfg.get("api_key", "")).strip()
-            and str(self.llm_cfg.get("model", "")).strip()
-        )
+        engine = self._resolve_llm_engine(engine_override=engine_override)
+        if self.is_engine_ready(engine):
+            return True
+        # 若未显式覆盖单次引擎，允许自动回落至另一台已就绪引擎；若用户显式指定，则严格按所选判断
+        if not normalize_engine_name(engine_override):
+            return any(self.is_engine_ready(e) for e in ("deepseek", "antigravity", "openai_compat"))
+        return False
 
-    def _build_system_prompt(self, for_antigravity: bool = False) -> str:
+    def _build_system_prompt(self, for_antigravity: bool = False, for_deepseek: bool = False) -> str:
+        can_write_html = for_antigravity or for_deepseek
         delivery_rule = (
             "4. 【通用产物与可视化网页直发能力】本系统已打通客户端网页附件直发与右侧「结果直览」实时交互渲染：\n"
             "   - 当用户要求做成可视化网页、数据看板、图表、对比页面或 HTML 报告时，**绝对不要声称无法发文件，也不要去盲目搜索 report 等无关发文件工具**；\n"
             "   - 优先直接复用上下文中刚查好的真实数据（必要时最多补查 1 次设备明细），生成零外部 CDN 依赖的单文件交互式 HTML（内联现代深色 CSS + 纯 SVG/Canvas 图表与悬停交互）；\n"
             + (
                 "   - 你可以直接输出完整 ```html ... ``` 代码块，或直接用文件工具在工作目录写入 `.html` 文件；系统会自动提取并推送到用户前端右侧直接预览，聊天气泡只展示简明说明即可。"
-                if for_antigravity
+                if can_write_html
                 else "   - 直接在回复中输出完整 ```html ... ``` 代码块（可先附 2~3 行简明摘要），系统会自动剥离代码打包成 `.html` 文件并推送到用户前端右侧直接渲染预览。"
             )
         )
-        call_sig = (
-            "hub_call_tool(service=..., target_tool=..., arguments_json='{}')"
-            if for_antigravity
-            else "hub_call_tool(service=..., tool_name=..., arguments={})"
-        )
+        if for_deepseek:
+            call_sig = "mcp__qinling-energy-hub__hub_call_tool(service=..., tool_name=..., arguments={})"
+        elif for_antigravity:
+            call_sig = "hub_call_tool(service=..., target_tool=..., arguments_json='{}')"
+        else:
+            call_sig = "hub_call_tool(service=..., tool_name=..., arguments={})"
         return (
             "你是南极秦岭站本地综合能源 MCP 运维助手。请优先调用工具获取真实运行数据，严禁编造数据，"
             "最终用清晰简洁的简体中文给出结论、关键数据与异常/建议。\n\n"
@@ -1678,11 +2197,11 @@ class QinlingMCPBridge:
                 sessions_dir=self.sessions_dir,
             )
 
-        model = str(self.llm_cfg.get("model", "")).strip() or "antigravity"
-        timeout_sec = max(240.0, float(self.llm_cfg.get("timeout_sec", 240)))
+        ag_cfg = self.get_engine_config("antigravity")
+        timeout_sec = max(240.0, float(ag_cfg.get("timeout_sec", 240)))
         system_prompt = self._build_system_prompt(for_antigravity=True)
 
-        raw_reply, tool_trace_rows, workspace_html = self._ag_runner.chat(
+        raw_reply, _tool_trace_rows, workspace_html = self._ag_runner.chat(
             user_text=user_text,
             system_prompt=system_prompt,
             report_step=report_step,
@@ -1709,7 +2228,7 @@ class QinlingMCPBridge:
         )
         return final_answer, rep, steps
 
-    def _run_llm_agent(
+    def _run_deepseek_agent(
         self,
         user_text: str,
         steps: List[str],
@@ -1717,19 +2236,78 @@ class QinlingMCPBridge:
         cancel_event: Optional[threading.Event] = None,
     ) -> Tuple[str, ReportContent, List[str]]:
         _check_cancelled(cancel_event)
-        if self._resolve_llm_engine() == "antigravity":
+        if self._dsh_runner is None:
+            self._dsh_runner = DeepSeekHarnessSessionRunner(
+                bridge=self,
+                client_id=self.client_id,
+                artifact_dir=self.artifact_dir,
+                sessions_dir=self.dsh_sessions_dir,
+            )
+
+        ds_cfg = self.get_engine_config("deepseek")
+        timeout_sec = max(240.0, float(ds_cfg.get("timeout_sec", 240)))
+        system_prompt = self._build_system_prompt(for_deepseek=True)
+
+        raw_reply, _tool_trace_rows, workspace_html = self._dsh_runner.chat(
+            user_text=user_text,
+            system_prompt=system_prompt,
+            report_step=report_step,
+            timeout_sec=timeout_sec,
+            cancel_event=cancel_event,
+        )
+        _check_cancelled(cancel_event)
+        clean_reply, fenced_html = extract_visual_html(raw_reply)
+        visual_html = workspace_html or fenced_html
+        if visual_html and not clean_reply:
+            clean_reply = "已由本机 DeepSeek Harness 生成交互式可视化网页，可在右侧结果区直接查看或下载。"
+        final_answer = clean_reply or raw_reply or "任务已执行完成。"
+
+        report_step("rendering", "正在生成可视化结果文档...", 90)
+        clean_title = re.sub(r"[？?！!。.\s]+$", "", (user_text or "").strip())[:32] or "运行分析结果"
+        rep = ReportContent(
+            title=clean_title,
+            subtitle="",
+            summary="",
+            metrics=[],
+            sections=[ReportSection(heading="分析结论", paragraphs=[final_answer])],
+            steps=[],
+            raw_html=visual_html,
+        )
+        return final_answer, rep, steps
+
+    def _run_llm_agent(
+        self,
+        user_text: str,
+        steps: List[str],
+        report_step: ProgressCallback,
+        cancel_event: Optional[threading.Event] = None,
+        engine_override: Optional[str] = None,
+    ) -> Tuple[str, ReportContent, List[str]]:
+        _check_cancelled(cancel_event)
+        engine = self._resolve_llm_engine(engine_override=engine_override)
+        # 若未显式指定引擎且默认引擎不可用，自动回落至另一台已就绪引擎
+        if not self.is_engine_ready(engine) and not normalize_engine_name(engine_override):
+            for fallback in ("deepseek", "antigravity", "openai_compat"):
+                if self.is_engine_ready(fallback):
+                    engine = fallback
+                    break
+
+        if engine == "deepseek":
+            return self._run_deepseek_agent(user_text, steps, report_step, cancel_event=cancel_event)
+        if engine == "antigravity":
             return self._run_antigravity_agent(user_text, steps, report_step, cancel_event=cancel_event)
 
         import httpx
 
-        base_url = str(self.llm_cfg["base_url"]).rstrip("/")
-        api_key = str(self.llm_cfg["api_key"])
-        model = str(self.llm_cfg["model"])
-        max_turns = max(1, min(int(self.llm_cfg.get("max_turns", 6)), 12))
-        timeout_sec = float(self.llm_cfg.get("timeout_sec", 60))
-        reasoning_effort = str(self.llm_cfg.get("reasoning_effort", "")).strip()
+        oa_cfg = self.get_engine_config("openai_compat")
+        base_url = str(oa_cfg["base_url"]).rstrip("/")
+        api_key = str(oa_cfg["api_key"])
+        model = str(oa_cfg["model"])
+        max_turns = max(1, min(int(oa_cfg.get("max_turns", 6)), 12))
+        timeout_sec = float(oa_cfg.get("timeout_sec", 60))
+        reasoning_effort = str(oa_cfg.get("reasoning_effort", "")).strip()
 
-        system_prompt = self._build_system_prompt(for_antigravity=False)
+        system_prompt = self._build_system_prompt(for_antigravity=False, for_deepseek=False)
 
         history_msgs = self.get_history_snapshot()
         messages: List[Dict[str, Any]] = [

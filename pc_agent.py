@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -34,7 +35,13 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from mcp_bridge import QinlingMCPBridge, TaskCancelledError
+from mcp_bridge import (
+    QinlingMCPBridge,
+    TaskCancelledError,
+    is_antigravity_sdk_available,
+    is_deepseek_harness_available,
+    normalize_engine_name,
+)
 from report_builder import TaskHistoryStore, export_report
 
 try:
@@ -324,6 +331,7 @@ class ClientSession:
             client_id=client_id,
             artifact_dir=self.reports_dir,
             sessions_dir=reports_root.parent / "ag_sessions",
+            dsh_sessions_dir=reports_root.parent / "dsh_sessions",
         )
         self.last_active_ts = time.time()
         self.active_tasks = 0
@@ -472,8 +480,13 @@ class ClientSessionManager:
                 pass
 
 
-def load_config(config_path: Path) -> Dict[str, Any]:
-    """从配置文件加载设置（向后兼容旧版 config.json，支持多客户端独立覆盖与环境变量）。"""
+def load_config(
+    config_path: Path,
+    *,
+    engine_override: Optional[str] = None,
+    model_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    """从配置文件加载设置（向后兼容旧版 config.json，支持多客户端独立覆盖、双引擎配置与 CLI/环境变量切换）。"""
     data: Dict[str, Any] = {}
     if config_path.exists():
         data = json.loads(config_path.read_text(encoding="utf-8"))
@@ -487,6 +500,88 @@ def load_config(config_path: Path) -> Dict[str, Any]:
     mcp_raw = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
     llm_raw = data.get("llm") if isinstance(data.get("llm"), dict) else {}
     clients_raw = data.get("clients") if isinstance(data.get("clients"), dict) else {}
+
+    ag_raw = llm_raw.get("antigravity") if isinstance(llm_raw.get("antigravity"), dict) else {}
+    ds_raw = llm_raw.get("deepseek") if isinstance(llm_raw.get("deepseek"), dict) else {}
+
+    raw_engine = (
+        normalize_engine_name(engine_override)
+        or normalize_engine_name(os.getenv("LLM_ENGINE"))
+        or normalize_engine_name(llm_raw.get("engine"))
+        or "auto"
+    )
+    top_engine = normalize_engine_name(llm_raw.get("engine"))
+
+    top_api_key = str(os.getenv("LLM_API_KEY") or llm_raw.get("api_key") or "").strip()
+    top_base_url = str(os.getenv("LLM_BASE_URL") or llm_raw.get("base_url") or "").strip()
+    top_model = str(os.getenv("LLM_MODEL") or llm_raw.get("model") or "").strip()
+    top_timeout = float(llm_raw.get("timeout_sec", 240))
+    top_reasoning = str(os.getenv("LLM_REASONING_EFFORT") or llm_raw.get("reasoning_effort") or "").strip()
+
+    ag_api_key = str(
+        os.getenv("ANTIGRAVITY_API_KEY")
+        or os.getenv("GEMINI_API_KEY")
+        or ag_raw.get("api_key")
+        or (top_api_key if top_engine in {"", "auto", "antigravity"} else "")
+        or ""
+    ).strip()
+    ag_model = str(
+        os.getenv("ANTIGRAVITY_MODEL")
+        or ag_raw.get("model")
+        or (top_model if top_engine in {"", "auto", "antigravity"} else "")
+        or "gemini-4-hydrogen"
+    ).strip()
+    ag_base_url = str(
+        ag_raw.get("base_url")
+        or (top_base_url if top_engine in {"", "auto", "antigravity"} else "")
+        or "https://generativelanguage.googleapis.com/v1beta/openai"
+    ).strip()
+    ag_skills = ag_raw.get("skills_paths") if isinstance(ag_raw.get("skills_paths"), list) else (
+        llm_raw.get("skills_paths") if isinstance(llm_raw.get("skills_paths"), list) else []
+    )
+    ag_allow_shell = bool(ag_raw["allow_shell"]) if "allow_shell" in ag_raw else bool(llm_raw.get("allow_shell", False))
+
+    ds_api_key = str(
+        os.getenv("DEEPSEEK_API_KEY")
+        or ds_raw.get("api_key")
+        or (top_api_key if top_engine == "deepseek" else "")
+        or ""
+    ).strip()
+    ds_model = str(
+        os.getenv("DEEPSEEK_MODEL")
+        or ds_raw.get("model")
+        or (top_model if top_engine == "deepseek" else "")
+        or "deepseek-flash"
+    ).strip()
+    ds_base_url = str(os.getenv("DEEPSEEK_BASE_URL") or ds_raw.get("base_url") or "").strip()
+    ds_provider = str(ds_raw.get("provider") or "deepseek-official").strip()
+    ds_reasoning = str(os.getenv("DEEPSEEK_REASONING_EFFORT") or ds_raw.get("reasoning_effort") or top_reasoning or "").strip()
+    ds_permission = str(os.getenv("DSH_PERMISSION_MODE") or ds_raw.get("permission_mode") or "danger-full-access").strip()
+    ds_max_tokens = ds_raw.get("max_tokens") if isinstance(ds_raw.get("max_tokens"), int) else None
+
+    if model_override and str(model_override).strip():
+        m_val = str(model_override).strip()
+        if raw_engine == "deepseek":
+            ds_model = m_val
+        elif raw_engine == "antigravity":
+            ag_model = m_val
+        else:
+            top_model = m_val
+
+    has_any_key = bool(top_api_key or ag_api_key or ds_api_key)
+    llm_enabled = bool(
+        os.getenv("LLM_API_KEY")
+        or os.getenv("DEEPSEEK_API_KEY")
+        or os.getenv("ANTIGRAVITY_API_KEY")
+        or os.getenv("GEMINI_API_KEY")
+        or llm_raw.get("enabled", False)
+    )
+    if "enabled" in llm_raw and not llm_raw.get("enabled") and not (
+        os.getenv("LLM_API_KEY") or os.getenv("DEEPSEEK_API_KEY") or os.getenv("ANTIGRAVITY_API_KEY")
+    ):
+        llm_enabled = False
+    elif llm_raw.get("enabled") and not has_any_key:
+        llm_enabled = True
 
     cfg = {
         "broker_host": str(pick("broker_host", "MQTT_BROKER_HOST", "")).strip(),
@@ -514,17 +609,35 @@ def load_config(config_path: Path) -> Dict[str, Any]:
             ),
         },
         "llm": {
-            "enabled": bool(os.getenv("LLM_API_KEY") or llm_raw.get("enabled", False)),
-            "engine": str(os.getenv("LLM_ENGINE") or llm_raw.get("engine") or "auto").strip().lower(),
-            "base_url": str(os.getenv("LLM_BASE_URL") or llm_raw.get("base_url") or "https://api.deepseek.com/v1"),
-            "api_key": str(os.getenv("LLM_API_KEY") or llm_raw.get("api_key") or ""),
-            "model": str(os.getenv("LLM_MODEL") or llm_raw.get("model") or "deepseek-chat"),
+            "enabled": llm_enabled,
+            "engine": raw_engine,
+            "base_url": top_base_url or (ag_base_url if raw_engine == "antigravity" else "https://api.deepseek.com/v1"),
+            "api_key": ds_api_key if raw_engine == "deepseek" else (ag_api_key or top_api_key),
+            "model": ds_model if raw_engine == "deepseek" else (ag_model if raw_engine == "antigravity" else (top_model or "deepseek-chat")),
             "max_turns": int(llm_raw.get("max_turns", 6)),
             "max_history_turns": max(1, min(int(llm_raw.get("max_history_turns", 1024)), 2048)),
-            "timeout_sec": float(llm_raw.get("timeout_sec", 120)),
-            "reasoning_effort": str(os.getenv("LLM_REASONING_EFFORT") or llm_raw.get("reasoning_effort") or "").strip(),
-            "skills_paths": llm_raw.get("skills_paths") if isinstance(llm_raw.get("skills_paths"), list) else [],
-            "allow_shell": bool(llm_raw.get("allow_shell", False)),
+            "timeout_sec": top_timeout,
+            "reasoning_effort": top_reasoning,
+            "skills_paths": ag_skills,
+            "allow_shell": ag_allow_shell,
+            "antigravity": {
+                "api_key": ag_api_key,
+                "model": ag_model,
+                "base_url": ag_base_url,
+                "skills_paths": ag_skills,
+                "allow_shell": ag_allow_shell,
+                "timeout_sec": float(ag_raw.get("timeout_sec", top_timeout)),
+            },
+            "deepseek": {
+                "provider": ds_provider,
+                "api_key": ds_api_key,
+                "model": ds_model,
+                "base_url": ds_base_url,
+                "reasoning_effort": ds_reasoning,
+                "max_tokens": ds_max_tokens,
+                "permission_mode": ds_permission,
+                "timeout_sec": float(ds_raw.get("timeout_sec", top_timeout)),
+            },
         },
     }
 
@@ -604,12 +717,38 @@ class RemoteControlAgent:
         payload = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
         return self.client.publish(topic, payload=payload, qos=qos, retain=retain)
 
+    def _available_engines(self) -> List[str]:
+        llm = self.cfg.get("llm", {})
+        if not llm.get("enabled"):
+            return []
+        ready: List[str] = []
+        ds_cfg = llm.get("deepseek") if isinstance(llm.get("deepseek"), dict) else {}
+        if is_deepseek_harness_available() and str(ds_cfg.get("api_key", "")).strip() and str(ds_cfg.get("model", "")).strip():
+            ready.append("deepseek")
+        ag_cfg = llm.get("antigravity") if isinstance(llm.get("antigravity"), dict) else {}
+        if is_antigravity_sdk_available() and str(ag_cfg.get("api_key", "")).strip() and str(ag_cfg.get("model", "")).strip():
+            ready.append("antigravity")
+        return ready
+
+    def _default_engine(self) -> str:
+        llm = self.cfg.get("llm", {})
+        eng = normalize_engine_name(llm.get("engine")) or "auto"
+        avail = self._available_engines()
+        if eng != "auto":
+            return eng
+        return avail[0] if avail else "openai_compat"
+
     def _llm_ready(self) -> bool:
         llm = self.cfg.get("llm", {})
-        return bool(llm.get("enabled") and llm.get("base_url") and llm.get("api_key") and llm.get("model"))
+        if not llm.get("enabled"):
+            return False
+        if self._available_engines():
+            return True
+        return bool(llm.get("base_url") and llm.get("api_key") and llm.get("model"))
 
     def _publish_status(self, state: str, reason: str = "") -> None:
         st = self.sessions.stats()
+        avail_engines = self._available_engines()
         info = self._publish_json(
             self.topic_status,
             {
@@ -619,6 +758,8 @@ class RemoteControlAgent:
                 "ts": int(time.time()),
                 "reason": reason,
                 "llm_ready": self._llm_ready(),
+                "default_engine": self._default_engine(),
+                "available_engines": avail_engines,
                 "multi_client": True,
                 "sessions": st["session_count"],
             },
@@ -839,6 +980,7 @@ class RemoteControlAgent:
         cancel_event: Optional[threading.Event] = None,
     ) -> None:
         user_text = str(params.get("text", "")).strip()
+        engine_override = normalize_engine_name(params.get("engine")) or None
         output_format = str(params.get("output_format", "html")).strip().lower()
         if output_format == "word":
             output_format = "docx"
@@ -853,10 +995,12 @@ class RemoteControlAgent:
             seq_counter["n"] += 1
             self._emit_progress(session, req_id, seq_counter["n"], stage, text, percent)
 
+        used_engine = session.mcp_bridge._resolve_llm_engine(engine_override=engine_override)
         reply_text, report, steps = session.mcp_bridge.handle_chat(
             user_text,
             emit_progress=on_progress,
             cancel_event=cancel_event,
+            engine_override=engine_override,
         )
 
         if cancel_event is not None and cancel_event.is_set():
@@ -896,6 +1040,7 @@ class RemoteControlAgent:
             "reply": reply_text,
             "steps": steps,
             "output_format": effective_format,
+            "engine": used_engine,
         }
         if file_meta:
             resp_data["file"] = {
@@ -906,7 +1051,13 @@ class RemoteControlAgent:
                 "size": file_meta["size"],
                 "sha256": file_meta["sha256"],
             }
-        LOGGER.info("对话指令完成 client=%s req_id=%s format=%s", session.client_id, req_id, output_format)
+        LOGGER.info(
+            "对话指令完成 client=%s req_id=%s engine=%s format=%s",
+            session.client_id,
+            req_id,
+            used_engine,
+            output_format,
+        )
         self._publish_resp(session, req_id, 0, "ok", resp_data)
 
     def _handle_fetch_history_file(
@@ -970,12 +1121,13 @@ class RemoteControlAgent:
     def run(self) -> None:
         """启动阻塞主循环（内置首次连接重试与断线自动重连）。"""
         LOGGER.info(
-            "启动电脑端多客户端 MCP 守护进程 device_id=%s max_workers=%d per_client=%d llm_ready=%s engine=%s",
+            "启动电脑端多客户端 MCP 守护进程 device_id=%s max_workers=%d per_client=%d llm_ready=%s default_engine=%s available_engines=%s",
             self.device_id,
             self.cfg["max_workers"],
             self.cfg["per_client_concurrency"],
             self._llm_ready(),
-            self.cfg["llm"].get("engine", "auto"),
+            self._default_engine(),
+            self._available_engines(),
         )
         self.client.connect_async(
             host=self.cfg["broker_host"],
@@ -1054,10 +1206,43 @@ class SingleInstanceLock:
             pass
 
 
-def main() -> int:
-    config_file = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("config.json")
+def parse_cli_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    """解析启动参数：支持指定配置文件路径与 2 选 1 引擎切换（--engine deepseek|antigravity）。"""
+    parser = argparse.ArgumentParser(
+        prog="pc_agent.py",
+        description="南极秦岭站局域网电脑端多客户端 MCP 远程控制守护服务",
+    )
+    parser.add_argument(
+        "config",
+        nargs="?",
+        default="",
+        help="配置文件路径（默认读取同目录 config.json）",
+    )
+    parser.add_argument(
+        "-e",
+        "--engine",
+        default="",
+        choices=["", "deepseek", "antigravity", "openai_compat", "auto", "dsh", "agy"],
+        help="默认大模型与 Agent 引擎 2 选 1：deepseek（DeepSeek Harness）或 antigravity（Google Antigravity）",
+    )
+    parser.add_argument(
+        "-m",
+        "--model",
+        default="",
+        help="可选：覆盖当前选定引擎的模型名称（如 deepseek-flash / deepseek-v4-pro / gemini-4-hydrogen）",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    cli_args = parse_cli_args(argv)
+    config_file = Path(cli_args.config) if cli_args.config else Path(__file__).with_name("config.json")
     try:
-        cfg = load_config(config_file)
+        cfg = load_config(
+            config_file,
+            engine_override=cli_args.engine or None,
+            model_override=cli_args.model or None,
+        )
     except Exception as exc:
         LOGGER.error("%s", exc)
         return 1

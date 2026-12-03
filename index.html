@@ -973,6 +973,12 @@
       justify-content: space-between;
       gap: 8px;
     }
+    .quick-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
     .quick-chips {
       display: flex;
       align-items: center;
@@ -1290,12 +1296,18 @@
             <button class="chip" type="button" data-cmd="/工具" data-i18n="chip.tools">/工具</button>
             <button class="chip" type="button" data-cmd="/帮助" data-i18n="chip.help">/帮助</button>
           </div>
-          <select id="selFormat" class="ctrl-select" style="height:24px;font-size:12px;" aria-label="Output format">
-            <option value="html">HTML</option>
-            <option value="pdf">PDF</option>
-            <option value="docx">Word</option>
-            <option value="none" data-i18n="fmt.none">仅文字</option>
-          </select>
+          <div class="quick-controls">
+            <select id="selEngine" class="ctrl-select" style="height:24px;font-size:12px;" data-i18n-title="engine.title" title="Agent 引擎" aria-label="Agent engine">
+              <option value="deepseek">DeepSeek</option>
+              <option value="antigravity">Antigravity</option>
+            </select>
+            <select id="selFormat" class="ctrl-select" style="height:24px;font-size:12px;" aria-label="Output format">
+              <option value="html">HTML</option>
+              <option value="pdf">PDF</option>
+              <option value="docx">Word</option>
+              <option value="none" data-i18n="fmt.none">仅文字</option>
+            </select>
+          </div>
         </div>
         <div class="input-row">
           <button id="btnVoice" class="btn input-btn-sq" type="button" data-i18n-title="btn.voice" title="语音输入">
@@ -1479,6 +1491,7 @@
         "chip.services": "/服务",
         "chip.tools": "/工具",
         "chip.help": "/帮助",
+        "engine.title": "Agent 引擎（DeepSeek Harness / Google Antigravity）",
         "fmt.none": "仅文字",
         "ph.input": "输入或语音说出指令...",
         "ph.searchHist": "关键词搜索...",
@@ -1565,6 +1578,7 @@
         "chip.services": "/services",
         "chip.tools": "/tools",
         "chip.help": "/help",
+        "engine.title": "Agent Engine (DeepSeek Harness / Google Antigravity)",
         "fmt.none": "Text only",
         "ph.input": "Type or speak a command...",
         "ph.searchHist": "Search keyword...",
@@ -1651,6 +1665,7 @@
         "chip.services": "/services",
         "chip.tools": "/tools",
         "chip.help": "/help",
+        "engine.title": "Движок агента (DeepSeek Harness / Google Antigravity)",
         "fmt.none": "Текст",
         "ph.input": "Введите команду или скажите...",
         "ph.searchHist": "Поиск по ключу...",
@@ -1699,6 +1714,7 @@
     const STORAGE_KEY_CFG = "rc_proto_cfg_v1";
     const STORAGE_KEY_LANG = "rc_proto_lang_v1";
     const STORAGE_KEY_FMT = "rc_proto_fmt_v1";
+    const STORAGE_KEY_ENGINE = "rc_proto_engine_v1";
     const IDB_NAME = "qinling_mcp_mobile_db";
     const IDB_VERSION = 1;
 
@@ -1911,6 +1927,8 @@
       pcState: "unknown",
       pcHost: "",
       pcLlmReady: null,
+      pcDefaultEngine: "",
+      pcAvailableEngines: [],
       lastRttMs: null,
       activeTab: "log",      // "log" | "result"
       messages: [],
@@ -2454,9 +2472,18 @@
 
       document.getElementById("valDevice").textContent = state.cfg.deviceId || "—";
       document.getElementById("valClient").textContent = state.cfg.clientId || "—";
-      document.getElementById("valAi").textContent = state.pcLlmReady === true
-        ? t("state.ready")
-        : (state.pcLlmReady === false ? t("state.slash") : "—");
+      const engLabel = (eng) => (eng === "deepseek" ? "DeepSeek" : (eng === "antigravity" ? "Antigravity" : eng));
+      let aiText = "—";
+      if (state.pcLlmReady === true) {
+        if (Array.isArray(state.pcAvailableEngines) && state.pcAvailableEngines.length > 0) {
+          aiText = state.pcAvailableEngines.map(engLabel).join(" / ");
+        } else {
+          aiText = t("state.ready");
+        }
+      } else if (state.pcLlmReady === false) {
+        aiText = t("state.slash");
+      }
+      document.getElementById("valAi").textContent = aiText;
       document.getElementById("valRtt").textContent = state.lastRttMs !== null ? `${state.lastRttMs} ms` : "—";
     }
 
@@ -2491,7 +2518,9 @@
 
         const meta = document.createElement("div");
         meta.className = "msg-meta";
+        const engTag = m.engine === "deepseek" ? "DSH" : (m.engine === "antigravity" ? "AGY" : "");
         meta.innerHTML = `<span>${formatClock(m.createdAt)}</span>` +
+          (engTag ? `<span class="fmt-tag">${engTag}</span>` : "") +
           (m.outputFormat && m.outputFormat !== "none" ? `<span class="fmt-tag">${escapeHtml(m.outputFormat.toUpperCase())}</span>` : "") +
           (m.rttMs ? `<span>${m.rttMs}ms</span>` : "");
 
@@ -2747,6 +2776,13 @@
           state.pcState = parsed.state === "online" ? "online" : "offline";
           state.pcHost = parsed.hostname || "";
           if (typeof parsed.llm_ready === "boolean") state.pcLlmReady = parsed.llm_ready;
+          if (typeof parsed.default_engine === "string") state.pcDefaultEngine = parsed.default_engine;
+          if (Array.isArray(parsed.available_engines)) state.pcAvailableEngines = parsed.available_engines;
+          // 仅当用户从未手工切过引擎时，默认对齐电脑端上报的默认引擎
+          if (!localStorage.getItem(STORAGE_KEY_ENGINE) && (state.pcDefaultEngine === "deepseek" || state.pcDefaultEngine === "antigravity")) {
+            const selEngEl = document.getElementById("selEngine");
+            if (selEngEl) selEngEl.value = state.pcDefaultEngine;
+          }
           renderStatusStrip();
           return;
         }
@@ -2809,6 +2845,7 @@
       }
 
       const outputFormat = document.getElementById("selFormat").value;
+      const selectedEngine = (document.getElementById("selEngine")?.value || "deepseek").trim();
       if (overrideText === null) {
         inputEl.value = "";
         inputEl.style.height = "36px";
@@ -2819,6 +2856,7 @@
         id: `u_${now}_${Math.random().toString(16).slice(2, 6)}`,
         role: "user",
         text,
+        engine: selectedEngine,
         outputFormat,
         createdAt: now
       };
@@ -2827,6 +2865,7 @@
         role: "pc",
         text: "",
         promptText: text,
+        engine: selectedEngine,
         outputFormat,
         status: "working",
         percent: 5,
@@ -2842,7 +2881,7 @@
       localDb.putMsg(pcMsg);
       renderChatFeed(true);
 
-      const reqId = await sendSignedAction("chat", { text, output_format: outputFormat });
+      const reqId = await sendSignedAction("chat", { text, output_format: outputFormat, engine: selectedEngine });
       if (!reqId) {
         pcMsg.status = "error";
         pcMsg.text = t("err.notConnected");
@@ -3067,6 +3106,9 @@
         msg.percent = 100;
         msg.collapsed = true;
         msg.text = (pkt.data && pkt.data.reply) || pkt.msg || "ok";
+        if (pkt.data && typeof pkt.data.engine === "string" && pkt.data.engine) {
+          msg.engine = pkt.data.engine;
+        }
 
         const hasFile = Boolean(pkt.data && pkt.data.file);
         if (hasFile && !msg.file) {
@@ -3645,6 +3687,13 @@
       localStorage.setItem(STORAGE_KEY_LANG, currentLang);
       applyI18n();
     });
+
+    const selEngine = document.getElementById("selEngine");
+    if (selEngine) {
+      const savedEng = localStorage.getItem(STORAGE_KEY_ENGINE);
+      selEngine.value = (savedEng === "antigravity" || savedEng === "deepseek") ? savedEng : "deepseek";
+      selEngine.addEventListener("change", (e) => localStorage.setItem(STORAGE_KEY_ENGINE, e.target.value));
+    }
 
     const selFmt = document.getElementById("selFormat");
     selFmt.value = localStorage.getItem(STORAGE_KEY_FMT) || "html";
