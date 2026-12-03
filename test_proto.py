@@ -853,6 +853,7 @@ class TestRemoteControlProto(unittest.TestCase):
             self.assertIn("antigravity", tip)
 
     def test_deepseek_harness_runner_patch_and_mock_chat(self) -> None:
+        import os
         from types import SimpleNamespace
         from unittest.mock import patch
         from mcp_bridge import DeepSeekHarnessSessionRunner
@@ -916,9 +917,12 @@ class TestRemoteControlProto(unittest.TestCase):
                         events=[],
                     )
 
+            captured_cfgs = []
+
             class _FakeHarness:
                 def __init__(self, cfg) -> None:
                     self.cfg = cfg
+                    captured_cfgs.append(cfg)
 
                 def start(self) -> None:
                     return None
@@ -936,6 +940,10 @@ class TestRemoteControlProto(unittest.TestCase):
                     "秦岭测试系统指令",
                     lambda _s, m, _p: progress_msgs.append(m),
                 )
+
+            self.assertEqual(len(captured_cfgs), 1)
+            if os.name == "nt":
+                self.assertEqual(os.path.splitdrive(captured_cfgs[0].runtime_cwd or "")[0].upper(), "C:")
 
             self.assertIn("298.98 kW", reply)
             self.assertEqual(len(trace), 1)

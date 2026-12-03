@@ -22,6 +22,7 @@ import re
 import shlex
 import socket
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -1025,6 +1026,15 @@ class DeepSeekHarnessSessionRunner:
         from deepseek_harness import DeepSeekHarness, DeepSeekHarnessConfig
 
         report_step("starting", f"正在启动本机 DeepSeek Harness 引擎（{model}）...", 12)
+        resolved_cwd = str(self.artifact_dir.resolve())
+        runtime_cwd = resolved_cwd
+        if os.name == "nt":
+            # Windows 下 dsh-runtime(pkg) 虚拟快照硬编码于 C:\snapshot，子进程 runtime_cwd 须落在 C: 盘
+            cwd_drive = os.path.splitdrive(resolved_cwd)[0].upper()
+            if cwd_drive != "C:":
+                tmp_dir = str(Path(tempfile.gettempdir()).resolve())
+                runtime_cwd = tmp_dir if os.path.splitdrive(tmp_dir)[0].upper() == "C:" else "C:\\"
+
         cfg = DeepSeekHarnessConfig(
             provider=provider,
             model=model,
@@ -1032,7 +1042,8 @@ class DeepSeekHarnessSessionRunner:
             max_tokens=max_tokens,
             api_key=api_key or None,
             base_url=base_url,
-            cwd=str(self.artifact_dir.resolve()),
+            cwd=resolved_cwd,
+            runtime_cwd=runtime_cwd,
             dsh_home=str(self.dsh_home.resolve()),
             patches=(str(patch_path.resolve()),),
             env={"DSH_PERMISSION_MODE": permission_mode},
