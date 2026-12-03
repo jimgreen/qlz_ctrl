@@ -2512,14 +2512,33 @@
       return state.messages.find((m) => m.reqId === reqId) || null;
     }
 
+    const progressSeenMap = new Map();
+
     function handleProgressPacket(pkt) {
       const msg = findMsgByReqId(pkt.req_id);
       if (!msg) return;
-      const stamp = formatClock((pkt.ts || Math.floor(Date.now() / 1000)) * 1000);
-      const line = `${stamp} [${pkt.percent ?? 0}%] ${pkt.text || ""}`;
       if (!msg.logs) msg.logs = [];
+      const reqKey = String(pkt.req_id || msg.id);
+      let seen = progressSeenMap.get(reqKey);
+      if (!seen) {
+        seen = new Set();
+        progressSeenMap.set(reqKey, seen);
+      }
+
+      const text = String(pkt.text || "");
+      const stage = String(pkt.stage || "");
+      const pct = pkt.percent ?? 0;
+      const dedupKey = pkt.seq !== undefined && pkt.seq !== null
+        ? `seq:${pkt.seq}|${stage}|${pct}|${text}`
+        : `txt:${stage}|${pct}|${text}`;
+      if (seen.has(dedupKey)) return;
+      seen.add(dedupKey);
+
+      const stamp = formatClock((pkt.ts || Math.floor(Date.now() / 1000)) * 1000);
+      const line = `${stamp} [${pct}%] ${text}`;
+      if (msg.logs.length > 0 && msg.logs[msg.logs.length - 1] === line) return;
       msg.logs.push(line);
-      msg.percent = pkt.percent ?? msg.percent;
+      msg.percent = Math.max(Number(msg.percent) || 0, Number(pct) || 0);
       renderChatFeed(true);
     }
 

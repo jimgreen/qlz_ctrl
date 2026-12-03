@@ -26,6 +26,7 @@ from mcp_bridge import PRESET_MCP_MODULES, QinlingMCPBridge, _build_mcp_preset_p
 from pc_agent import (
     ClientSessionManager,
     ReplayGuard,
+    SingleInstanceLock,
     build_sign_message,
     canonical_json,
     compute_hmac_sha256,
@@ -654,6 +655,24 @@ class TestRemoteControlProto(unittest.TestCase):
         self.assertLessEqual(len(compacted_str), 8600)
         self.assertEqual(compacted.get("_convergence_hint"), "请立即收敛作答")
         self.assertIn("max_wind_speed_mps", compacted_str)
+
+    def test_single_instance_lock_prevents_duplicate_agent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "pc_agent_pc01.lock"
+            lock1 = SingleInstanceLock(lock_path)
+            lock2 = SingleInstanceLock(lock_path)
+            try:
+                self.assertTrue(lock1.acquire())
+                self.assertFalse(lock2.acquire())
+            finally:
+                lock1.release()
+                lock2.release()
+            # 释放后新实例可正常抢锁
+            lock3 = SingleInstanceLock(lock_path)
+            try:
+                self.assertTrue(lock3.acquire())
+            finally:
+                lock3.release()
 
 
 if __name__ == "__main__":

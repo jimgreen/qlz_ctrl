@@ -562,7 +562,8 @@ class RemoteControlAgent:
         )
         self._stopping = False
 
-        client_id = f"pc_{self.device_id}_{socket.gethostname()}_{os.getpid()}"[:60]
+        # 使用固定 client_id（不含 PID），结合本地 SingleInstanceLock 从协议与进程双层杜绝同机双开抢单
+        client_id = f"pc_{self.device_id}_{socket.gethostname()}"[:60]
         transport = "websockets" if cfg["transport"] == "websockets" else "tcp"
 
         if hasattr(mqtt, "CallbackAPIVersion"):
@@ -984,6 +985,75 @@ class RemoteControlAgent:
         self.client.loop_forever(retry_first_connection=True)
 
 
+class SingleInstanceLock:
+    """跨平台内核级单实例进程锁（进程退出或崩溃时由操作系统自动释放，杜绝同机双开抢单）。"""
+
+    def __init__(self, lock_path: Path) -> None:
+        self.lock_path = Path(lock_path)
+        self._fp: Any = None
+
+    def acquire(self) -> bool:
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fp = open(self.lock_path, "a+", encoding="utf-8")
+        try:
+            fp.seek(0)
+            if os.name == "nt":
+                import msvcrt
+
+                # 保证文件至少 1 字节，以便 Windows 字节区段锁可靠生效
+                fp.seek(0, os.SEEK_END)
+                if fp.tell() == 0:
+                    fp.write(" ")
+                    fp.flush()
+                fp.seek(0)
+                msvcrt.locking(fp.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fp.close()
+            return False
+
+        try:
+            fp.seek(0)
+            fp.truncate()
+            fp.write(f"pid={os.getpid()}\n")
+            fp.flush()
+        except OSError:
+            pass
+        self._fp = fp
+        return True
+
+    def read_owner_pid(self) -> str:
+        try:
+            return self.lock_path.read_text(encoding="utf-8").strip()
+        except Exception:
+            return ""
+
+    def release(self) -> None:
+        fp = self._fp
+        self._fp = None
+        if fp is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                fp.seek(0)
+                msvcrt.locking(fp.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            fp.close()
+        except OSError:
+            pass
+
+
 def main() -> int:
     config_file = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("config.json")
     try:
@@ -992,7 +1062,19 @@ def main() -> int:
         LOGGER.error("%s", exc)
         return 1
 
-    agent = RemoteControlAgent(cfg)
+    base_dir = Path(__file__).resolve().parent
+    safe_dev = re.sub(r"[^A-Za-z0-9_-]+", "_", cfg["device_id"]) or "pc01"
+    inst_lock = SingleInstanceLock(base_dir / "data" / f"pc_agent_{safe_dev}.lock")
+    if not inst_lock.acquire():
+        owner = inst_lock.read_owner_pid()
+        LOGGER.error(
+            "检测到同机已有 pc_agent.py 实例正在运行（device_id=%s %s），已阻止重复启动以防日志重复与并发抢单。",
+            cfg["device_id"],
+            owner,
+        )
+        return 1
+
+    agent = RemoteControlAgent(cfg, base_dir=base_dir)
 
     def _handle_signal(_signum: int, _frame: Any) -> None:
         agent.stop()
@@ -1005,6 +1087,8 @@ def main() -> int:
         agent.run()
     except KeyboardInterrupt:
         agent.stop()
+    finally:
+        inst_lock.release()
     return 0
 
 
