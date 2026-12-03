@@ -53,6 +53,64 @@ def _truncate_json(obj: Any, max_chars: int = 8000) -> str:
     return text[:max_chars] + f"\n... (已截断，共 {len(text)} 字符)"
 
 
+def _shrink_value(val: Any, max_list_items: int = 16, depth: int = 0) -> Any:
+    """递归对超大数组执行均匀抽样瘦身（保留首尾与关键时段点），防止单次 MCP 返回数百 KB 拖垮推理。"""
+    if depth > 8:
+        return val
+    if isinstance(val, list):
+        n = len(val)
+        if n <= max_list_items:
+            return [_shrink_value(x, max_list_items, depth + 1) for x in val]
+        # 等间隔均匀抽样，强制包含首元素和尾元素
+        indices = sorted({round(i * (n - 1) / (max_list_items - 1)) for i in range(max_list_items)})
+        sampled = [_shrink_value(val[idx], max_list_items, depth + 1) for idx in indices]
+        sampled.append({"_sampled_from_total": n, "_kept": len(indices)})
+        return sampled
+    if isinstance(val, dict):
+        return {k: _shrink_value(v, max_list_items, depth + 1) for k, v in val.items()}
+    if isinstance(val, str) and len(val) > 2000:
+        s = val.strip()
+        if (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
+            try:
+                parsed = json.loads(s)
+                shrunk = _shrink_value(parsed, max_list_items, depth + 1)
+                return json.dumps(shrunk, ensure_ascii=False, separators=(",", ":"))
+            except Exception:
+                pass
+        if len(val) > 4000:
+            return val[:4000] + f"...(已截断，原长 {len(val)} 字符)"
+    return val
+
+
+def compact_tool_result(
+    obj: Any,
+    *,
+    max_chars: int = 8000,
+    max_list_items: int = 16,
+    convergence_hint: str = "",
+) -> Dict[str, Any]:
+    """
+    将任意 MCP 工具返回值压缩到可控体积（<= max_chars），同时完整保留 summary/极值与抽样曲线点。
+    返回结构化 dict 供 Antigravity SDK 安全序列化。
+    """
+    shrunk = _shrink_value(obj, max_list_items=max_list_items)
+    serialized = json.dumps(shrunk, ensure_ascii=False, separators=(",", ":"))
+    if len(serialized) <= max_chars:
+        if isinstance(shrunk, dict):
+            out = dict(shrunk)
+        else:
+            out = {"data": shrunk}
+    else:
+        out = {
+            "truncated": True,
+            "original_chars": len(serialized),
+            "preview": serialized[:max_chars] + f"...(已压缩截断，共 {len(serialized)} 字符)",
+        }
+    if convergence_hint:
+        out["_convergence_hint"] = convergence_hint
+    return out
+
+
 # d:/qinling/modules 下全部 12 个官方 MCP 模块预置速查（经本机实测核验的高频只读/分析工具）
 PRESET_MCP_MODULES: List[Dict[str, Any]] = [
     {
@@ -158,12 +216,12 @@ PRESET_MCP_MODULES: List[Dict[str, Any]] = [
     {
         "service": "forecast",
         "module_dir": "forecast",
-        "domain": "15分钟气象、风电、光伏与负荷四尺度预测及 NWP/算法精度对比",
+        "domain": "15分钟气象、风电、光伏与负荷四尺度预测及 NWP/算法精度对比（气象站常用点位 P008/P009，全网综合 P001）",
         "tools": [
-            "forecast_get_overview",
+            "forecast_get_overview（综合预测摘要，支持 point_id/horizon=day_ahead|medium_term）",
             "forecast_get_system_health",
-            "forecast_list_points",
-            "forecast_get_dispatch（15分钟调度预测曲线）",
+            "forecast_list_points（查气象/风光点位ID）",
+            "forecast_get_dispatch（15分钟调度预测曲线，可传 point_id='P008', horizon='day_ahead'）",
             "forecast_get_realtime_monitor",
             "forecast_get_period_stats",
             "forecast_compare_nwp_sources",
@@ -376,6 +434,8 @@ class AntigravitySessionRunner:
         self._thread: Optional[threading.Thread] = None
         self._agent: Any = None
         self._active_cid: str = ""
+        self._turn_tool_calls: int = 0
+        self._soft_tool_budget: int = max(2, int(self.bridge.llm_cfg.get("soft_tool_budget", 4)))
 
     def _read_epoch(self) -> int:
         try:
@@ -420,16 +480,27 @@ class AntigravitySessionRunner:
         self._thread = t
         return loop
 
+    def _wrap_tool_output(self, raw_result: Any) -> Dict[str, Any]:
+        self._turn_tool_calls += 1
+        hint = ""
+        if self._turn_tool_calls >= self._soft_tool_budget:
+            hint = (
+                f"本轮已调用 {self._turn_tool_calls} 次工具，请立即基于现有真实数据用简洁中文给出最终结论"
+                "（如遇数据滞后、时段不全或口径差异请直接如实说明），停止继续发散调用其他工具。"
+            )
+        return compact_tool_result(raw_result, max_chars=8000, max_list_items=16, convergence_hint=hint)
+
     def _build_native_tools(self) -> List[Callable[..., Any]]:
         bridge = self.bridge
+        wrap = self._wrap_tool_output
 
         def hub_list_services() -> Dict[str, Any]:
             """列出秦岭站全部 12 个已注册的本机 MCP 业务模块、端点地址和门禁开关。"""
-            return bridge.invoke_hub_tool("hub_list_services", {})
+            return wrap(bridge.invoke_hub_tool("hub_list_services", {}))
 
         def hub_health_check(services: Optional[List[str]] = None, timeout: float = 4.0) -> Dict[str, Any]:
             """并发巡检秦岭站下游 12 个 MCP 模块及 FES 前置服务在线状态与延迟。"""
-            return bridge.invoke_hub_tool("hub_health_check", {"services": services, "timeout": timeout})
+            return wrap(bridge.invoke_hub_tool("hub_health_check", {"services": services, "timeout": timeout}))
 
         def hub_discover_tools(
             service: Optional[str] = None,
@@ -438,9 +509,11 @@ class AntigravitySessionRunner:
             limit: int = 40,
         ) -> Dict[str, Any]:
             """按模块或关键词检索下游 MCP 工具清单与参数 schema。"""
-            return bridge.invoke_hub_tool(
-                "hub_discover_tools",
-                {"service": service, "keyword": keyword, "include_schema": include_schema, "limit": limit},
+            return wrap(
+                bridge.invoke_hub_tool(
+                    "hub_discover_tools",
+                    {"service": service, "keyword": keyword, "include_schema": include_schema, "limit": limit},
+                )
             )
 
         def hub_call_tool(
@@ -458,39 +531,41 @@ class AntigravitySessionRunner:
                         parsed_args = raw
                 except Exception:
                     parsed_args = {}
-            return bridge.invoke_hub_tool(
-                "hub_call_tool",
-                {
-                    "service": service,
-                    "tool_name": target_tool,
-                    "arguments": parsed_args,
-                    "confirm_high_risk": confirm_high_risk,
-                },
+            return wrap(
+                bridge.invoke_hub_tool(
+                    "hub_call_tool",
+                    {
+                        "service": service,
+                        "tool_name": target_tool,
+                        "arguments": parsed_args,
+                        "confirm_high_risk": confirm_high_risk,
+                    },
+                )
             )
 
         def get_station_overview() -> Dict[str, Any]:
             """离线获取秦岭站本地工作区设备总览与数据库清单。"""
-            return bridge.invoke_hub_tool("get_station_overview", {})
+            return wrap(bridge.invoke_hub_tool("get_station_overview", {}))
 
         def list_databases() -> Any:
-            """离线列出秦岭站所有可查询 SQLite 数据库。"""
-            return bridge.invoke_hub_tool("list_databases", {})
+            """离线列出秦岭站所有可查询 SQLite 数据库（仅在用户明确要求查库或故障排查时使用）。"""
+            return wrap(bridge.invoke_hub_tool("list_databases", {}))
 
         def describe_database(db_path: str, include_counts: bool = False) -> Any:
-            """离线查看指定 SQLite 数据库的表结构及行数。"""
-            return bridge.invoke_hub_tool("describe_database", {"db_path": db_path, "include_counts": include_counts})
+            """离线查看指定 SQLite 数据库的表结构及行数（仅在用户明确要求查库时使用）。"""
+            return wrap(bridge.invoke_hub_tool("describe_database", {"db_path": db_path, "include_counts": include_counts}))
 
         def query_database(db_path: str, sql: str, limit: int = 50) -> Any:
-            """离线对指定 SQLite 数据库执行只读 SELECT 查询。"""
-            return bridge.invoke_hub_tool("query_database", {"db_path": db_path, "sql": sql, "limit": limit})
+            """离线对指定 SQLite 数据库执行只读 SELECT 查询（仅在用户明确要求查库时使用）。"""
+            return wrap(bridge.invoke_hub_tool("query_database", {"db_path": db_path, "sql": sql, "limit": limit}))
 
         def get_model_summary(keyword: Optional[str] = None, limit: int = 50) -> Any:
             """离线读取秦岭站微电网模型摘要并按关键词检索量测点。"""
-            return bridge.invoke_hub_tool("get_model_summary", {"keyword": keyword, "limit": limit})
+            return wrap(bridge.invoke_hub_tool("get_model_summary", {"keyword": keyword, "limit": limit}))
 
         def list_analysis_files(category: Optional[str] = None, limit: int = 100) -> Any:
             """离线列出秦岭站 analysis 目录下的运行分析报告、统计表与数据文件。"""
-            return bridge.invoke_hub_tool("list_analysis_files", {"category": category, "limit": limit})
+            return wrap(bridge.invoke_hub_tool("list_analysis_files", {"category": category, "limit": limit}))
 
         return [
             hub_list_services,
@@ -599,6 +674,7 @@ class AntigravitySessionRunner:
     ) -> Tuple[str, List[List[str]], str]:
         agent = await self._ensure_agent_async(system_prompt, report_step)
         before_html = self._snapshot_html_files()
+        self._turn_tool_calls = 0
 
         model = str(self.bridge.llm_cfg.get("model", "")).strip() or "antigravity"
         report_step("thinking", f"Google Antigravity 思考与编排中（{model}）...", 25)
@@ -1402,11 +1478,12 @@ class QinlingMCPBridge:
             "你是南极秦岭站本地综合能源 MCP 运维助手。请优先调用工具获取真实运行数据，严禁编造数据，"
             "最终用清晰简洁的简体中文给出结论、关键数据与异常/建议。\n\n"
             f"{_build_mcp_preset_prompt()}\n\n"
-            "【高效收敛原则】\n"
+            "【高效收敛与防发散铁律】\n"
             f"1. 根据用户问题匹配上述预置模块和工具名，直接调用 {call_sig}；"
             "仅当预置清单未覆盖具体参数或冷门工具时，再对该模块调用 hub_discover_tools(service=..., include_schema=true)，不要盲目先调 hub_list_services。\n"
-            "2. 对单点指标/状态类问题（如查询实时功率、预测曲线、告警、调度计划或开关状态），拿到核心数据及必要质量提示后立即直接作答，"
-            "严禁发散巡检其他无关模块，尽量在 1~2 轮工具调用内完成。\n"
+            "2. 对日常查询（如实时功率、明日气象、预测曲线、告警、调度计划或开关状态），控制在 **1~3 次工具调用内直接作答**：\n"
+            "   - **严禁擅自深挖底层库**：除非用户明确要求“排查故障/查数据库/全站巡检”，否则禁止调用 list_databases、describe_database、query_database、hub_health_check 或跨多个无关模块交叉验证；\n"
+            "   - **数据异常/不全直接如实告知**：若某接口返回时段未完整覆盖、数据滞后或与其他模块存在口径差异，直接如实列出已查到的数值、时间范围与差异提示，并询问用户是否需要进一步深查，切勿自行连调十几个接口。\n"
             "3. 结合当前用户的历史对话上下文准确承接追问、省略主语或指代（如“它”、“刚才的新能源”、“再对比一下”、“变成可视化网页”）；"
             "若问题可完全依据前几轮已查数据完成，直接作答或直接生成，无需重复盲查。\n"
             f"{delivery_rule}"

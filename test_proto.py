@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mcp_bridge import PRESET_MCP_MODULES, QinlingMCPBridge, _build_mcp_preset_prompt, extract_visual_html
+from mcp_bridge import PRESET_MCP_MODULES, QinlingMCPBridge, _build_mcp_preset_prompt, compact_tool_result, extract_visual_html
 from pc_agent import (
     ClientSessionManager,
     ReplayGuard,
@@ -610,6 +610,50 @@ class TestRemoteControlProto(unittest.TestCase):
             s_a.unregister_cancel("req-a-slow")
             s_a.release()
             s_b.unregister_cancel("req-b-ok")
+
+    def test_compact_tool_result_shrinks_huge_forecast_payload(self) -> None:
+        huge_series = [
+            {
+                "timestamp": f"2026-12-03T{i // 4:02d}:{(i % 4) * 15:02d}:00Z",
+                "wind_speed_mps": 4.5 + i * 0.01,
+                "temperature_c": -12.0 + i * 0.05,
+                "solar_radiation_wm2": 200.0 + i,
+                "detail_blob": "x" * 1200,
+            }
+            for i in range(96)
+        ]
+        raw_payload = {
+            "service": "forecast",
+            "tool_name": "forecast_get_overview",
+            "result": {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "point_id": "P001",
+                                "focus_summary": {"count": 96, "max_wind_speed_mps": 5.45},
+                                "series": huge_series,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    }
+                ]
+            },
+        }
+        raw_len = len(json.dumps(raw_payload, ensure_ascii=False))
+        self.assertGreater(raw_len, 100000)
+
+        compacted = compact_tool_result(
+            raw_payload,
+            max_chars=8000,
+            max_list_items=12,
+            convergence_hint="请立即收敛作答",
+        )
+        compacted_str = json.dumps(compacted, ensure_ascii=False)
+        self.assertLessEqual(len(compacted_str), 8600)
+        self.assertEqual(compacted.get("_convergence_hint"), "请立即收敛作答")
+        self.assertIn("max_wind_speed_mps", compacted_str)
 
 
 if __name__ == "__main__":
