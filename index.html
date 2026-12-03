@@ -359,10 +359,11 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
-      max-width: min(88%, 780px);
+      max-width: calc(100% - 38px);
       min-width: 0;
     }
-    .msg-row.user .bubble-wrap { align-items: flex-end; }
+    .msg-row.pc .bubble-wrap { flex: 1; }
+    .msg-row.user .bubble-wrap { align-items: flex-end; max-width: min(85%, 760px); }
     .msg-meta {
       display: flex;
       align-items: center;
@@ -828,20 +829,17 @@
     .hist-table-wrap tbody tr:nth-child(even) { background: var(--table-stripe); }
     .hist-table-wrap tbody tr:hover { background: var(--table-hover); }
 
-    /* ==================== 响应式断点：大屏阅读微调（保持统一上下结构） ==================== */
+    /* ==================== 响应式断点：大屏自动满屏铺满（零左右大块留白） ==================== */
     @media (min-width: 960px) {
-      .chat-feed { padding: 14px 24px 16px; }
-      .msg-row { width: 100%; max-width: 960px; margin: 0 auto; }
-      .result-doc-view { max-width: 980px; width: 100%; margin: 0 auto; }
-      .composer { padding: 8px 24px 10px; }
-      .bubble-wrap { max-width: min(86%, 860px); }
+      .chat-feed { padding: 12px 14px 14px; }
+      .result-doc-view { width: 100%; padding: 12px 14px; }
+      .composer { padding: 8px 14px 10px; }
     }
 
     /* ==================== 竖屏 PAD（641px - 959px） ==================== */
     @media (min-width: 641px) and (max-width: 959px) {
-      .chat-feed { padding: 12px 18px; }
-      .composer { padding: 8px 18px calc(10px + env(safe-area-inset-bottom, 0px)); }
-      .bubble-wrap { max-width: 86%; }
+      .chat-feed { padding: 10px 12px; }
+      .composer { padding: 7px 12px calc(9px + env(safe-area-inset-bottom, 0px)); }
       .result-file-tag { max-width: 240px; }
     }
 
@@ -989,6 +987,12 @@
             </svg>
           </button>
           <textarea id="chatInput" class="chat-input" rows="1" data-i18n-placeholder="ph.input" placeholder="输入或语音说出指令..."></textarea>
+          <button id="btnStop" class="btn btn-danger input-btn-sq" type="button" style="display:none;" data-i18n-title="btn.stop" title="中止当前指令">
+            <svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+            </svg>
+            <span data-i18n="btn.stop">中止</span>
+          </button>
           <button id="btnSend" class="btn btn-primary input-btn-sq" type="button" data-i18n="btn.send">发送</button>
         </div>
       </footer>
@@ -1123,6 +1127,7 @@
         "btn.disconnect": "断开",
         "btn.config": "配置",
         "btn.send": "发送",
+        "btn.stop": "中止",
         "btn.voice": "语音输入",
         "btn.view": "查看",
         "btn.viewSource": "原文",
@@ -1174,6 +1179,8 @@
         "prog.working": "处理中",
         "prog.done": "已完成",
         "prog.failed": "失败",
+        "prog.cancelled": "已中止",
+        "prog.cancelling": "正在中止...",
         "prog.steps": "步",
         "prog.receiving": "接收文件中",
         "err.noMqttLib": "mqtt.js 未加载",
@@ -1198,6 +1205,7 @@
         "btn.disconnect": "Disconnect",
         "btn.config": "Config",
         "btn.send": "Send",
+        "btn.stop": "Stop",
         "btn.voice": "Voice Input",
         "btn.view": "View",
         "btn.viewSource": "Source",
@@ -1249,6 +1257,8 @@
         "prog.working": "Working",
         "prog.done": "Done",
         "prog.failed": "Failed",
+        "prog.cancelled": "Stopped",
+        "prog.cancelling": "Stopping...",
         "prog.steps": "steps",
         "prog.receiving": "Receiving",
         "err.noMqttLib": "mqtt.js not loaded",
@@ -1273,6 +1283,7 @@
         "btn.disconnect": "Откл.",
         "btn.config": "Настройки",
         "btn.send": "Отпр.",
+        "btn.stop": "Стоп",
         "btn.voice": "Голосовой ввод",
         "btn.view": "Открыть",
         "btn.viewSource": "Текст",
@@ -1324,6 +1335,8 @@
         "prog.working": "В работе",
         "prog.done": "Готово",
         "prog.failed": "Ошибка",
+        "prog.cancelled": "Остановлено",
+        "prog.cancelling": "Остановка...",
         "prog.steps": "шаг.",
         "prog.receiving": "Приём",
         "err.noMqttLib": "mqtt.js не загружен",
@@ -1712,6 +1725,11 @@
           badgeLog.style.display = "none";
         }
       }
+      const btnStop = document.getElementById("btnStop");
+      if (btnStop) {
+        btnStop.style.display = working ? "inline-flex" : "none";
+        btnStop.disabled = Boolean(working && working.cancelling);
+      }
 
       const badgeRes = document.getElementById("badgeResult");
       if (badgeRes) {
@@ -1932,6 +1950,7 @@
       s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
       s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
       s = s.replace(/(^|[\s(（【])\*([^*\s][^*]*?)\*(?=[\s).,，。；：！？】]|$)/g, "$1<em>$2</em>");
+      s = s.replace(/&lt;br\s*\/?&gt;/gi, "<br />");
       return s.replace(/\u0000C(\d+)\u0000/g, (_, idx) => codes[Number(idx)] || "");
     }
 
@@ -2140,25 +2159,48 @@
             const head = document.createElement("div");
             head.className = "progress-head";
             const statusText = m.status === "working"
-              ? `${t("prog.working")} · ${m.percent || 0}%`
-              : (m.status === "error"
-                ? t("prog.failed")
-                : `${t("prog.done")} · ${(m.logs || []).length} ${t("prog.steps")}`);
-            const latestText = m.status === "working" && m.logs && m.logs.length
+              ? (m.cancelling ? t("prog.cancelling") : `${t("prog.working")} · ${m.percent || 0}%`)
+              : (m.status === "cancelled"
+                ? t("prog.cancelled")
+                : (m.status === "error"
+                  ? t("prog.failed")
+                  : `${t("prog.done")} · ${(m.logs || []).length} ${t("prog.steps")}`));
+            const latestText = m.status === "working" && !m.cancelling && m.logs && m.logs.length
               ? m.logs[m.logs.length - 1]
               : statusText;
+            const dotCls = m.status === "error"
+              ? "dot-danger"
+              : (m.status === "cancelled" ? "dot-warn" : "dot-ok");
 
             head.innerHTML = `
               <span class="progress-title">
-                ${m.status === "working" ? '<span class="spinner"></span>' : '<span class="dot ' + (m.status === "error" ? 'dot-danger' : 'dot-ok') + '"></span>'}
+                ${m.status === "working" ? '<span class="spinner"></span>' : '<span class="dot ' + dotCls + '"></span>'}
                 <span>${escapeHtml(latestText)}</span>
               </span>
-              <span class="mono" style="color:var(--text-secondary);font-size:11px;">${m.collapsed ? "+" : "−"}</span>
+              <span class="row-gap">
+                <span class="mono" style="color:var(--text-secondary);font-size:11px;">${m.collapsed ? "+" : "−"}</span>
+              </span>
             `;
+            if (m.status === "working") {
+              const inlineStop = document.createElement("button");
+              inlineStop.type = "button";
+              inlineStop.className = "btn btn-sm btn-danger";
+              inlineStop.style.height = "20px";
+              inlineStop.style.padding = "0 6px";
+              inlineStop.style.fontSize = "11px";
+              inlineStop.textContent = t("btn.stop");
+              inlineStop.disabled = Boolean(m.cancelling);
+              inlineStop.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                cancelActiveTask(m.reqId || null);
+              });
+              head.lastElementChild.prepend(inlineStop);
+            }
             head.addEventListener("click", () => {
               m.collapsed = !m.collapsed;
               pBox.classList.toggle("collapsed", m.collapsed);
-              head.lastElementChild.textContent = m.collapsed ? "+" : "−";
+              const toggleMark = head.lastElementChild.lastElementChild;
+              if (toggleMark) toggleMark.textContent = m.collapsed ? "+" : "−";
             });
             pBox.appendChild(head);
 
@@ -2613,10 +2655,42 @@
         return;
       }
 
+      if (pending && pending.kind === "cancel") {
+        if (pkt.code === 0) {
+          const cancelledIds = (pkt.data && Array.isArray(pkt.data.cancelled_req_ids)) ? pkt.data.cancelled_req_ids : [];
+          // 若服务端已无运行中任务，也同步结束本地卡在 working 的提示态
+          if (cancelledIds.length === 0) {
+            state.messages.forEach((m) => {
+              if (m.role === "pc" && m.status === "working") {
+                m.status = "cancelled";
+                m.cancelling = false;
+                m.collapsed = true;
+                if (!m.text) m.text = t("prog.cancelled");
+                localDb.putMsg(m);
+              }
+            });
+            renderChatFeed(false);
+          }
+        } else {
+          showToast(pkt.msg || "cancel failed");
+        }
+        return;
+      }
+
       const msg = pending ? state.messages.find((m) => m.id === pending.msgId) : findMsgByReqId(pkt.req_id);
       if (!msg) return;
 
       msg.rttMs = state.lastRttMs;
+      msg.cancelling = false;
+      if (pkt.code === 499) {
+        msg.status = "cancelled";
+        msg.collapsed = true;
+        msg.text = pkt.msg || t("prog.cancelled");
+        msg.pendingAutoOpen = false;
+        localDb.putMsg(msg);
+        renderChatFeed(true);
+        return;
+      }
       if (pkt.code === 0) {
         msg.status = "done";
         msg.percent = 100;
@@ -2657,6 +2731,28 @@
       const reqId = await sendSignedAction("history_fetch_file", { file_id: fileId });
       if (reqId) {
         state.pendingReqs.set(reqId, { sentAt: performance.now(), msgId: targetMsgId, kind: "fetch_file" });
+      }
+    }
+
+    async function cancelActiveTask(targetReqId = null) {
+      const activeMsgs = state.messages.filter((m) => m.role === "pc" && m.status === "working");
+      if (activeMsgs.length === 0) return;
+      const targets = targetReqId ? activeMsgs.filter((m) => m.reqId === targetReqId) : activeMsgs;
+      targets.forEach((m) => { m.cancelling = true; });
+      renderChatFeed(false);
+
+      const reqId = await sendSignedAction("cancel", { target_req_id: targetReqId || "" });
+      if (reqId) {
+        state.pendingReqs.set(reqId, { sentAt: performance.now(), kind: "cancel" });
+      } else {
+        targets.forEach((m) => {
+          m.status = "cancelled";
+          m.cancelling = false;
+          m.collapsed = true;
+          if (!m.text) m.text = t("prog.cancelled");
+          localDb.putMsg(m);
+        });
+        renderChatFeed(false);
       }
     }
 
@@ -2956,6 +3052,7 @@
       }
     });
     document.getElementById("btnSend").addEventListener("click", () => sendChatMessage());
+    document.getElementById("btnStop").addEventListener("click", () => cancelActiveTask());
 
     document.querySelectorAll(".chip[data-cmd]").forEach((chip) => {
       chip.addEventListener("click", () => sendChatMessage(chip.getAttribute("data-cmd")));

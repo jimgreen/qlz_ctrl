@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError as FutureCancelledError, ThreadPoolExecutor
 import dataclasses
 import importlib.util
 import json
@@ -26,11 +26,20 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from report_builder import ReportContent, ReportSection
 
 ProgressCallback = Callable[[str, str, int], None]
+
+
+class TaskCancelledError(RuntimeError):
+    """用户主动中止当前正在执行的指令时抛出的内部控制异常。"""
+
+
+def _check_cancelled(cancel_event: Optional[threading.Event]) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise TaskCancelledError("任务已被用户中止")
 
 
 def _noop_progress(_stage: str, _text: str, _percent: int) -> None:
@@ -361,6 +370,8 @@ class AntigravitySessionRunner:
 
         self._epoch_file = self.sessions_dir / "epochs.json"
         self._op_lock = threading.Lock()
+        self._fut_lock = threading.Lock()
+        self._active_fut: Any = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
         self._agent: Any = None
@@ -621,11 +632,31 @@ class AntigravitySessionRunner:
         watcher = asyncio.create_task(_watch_tools())
         try:
             raw_reply = (await resp.text() or "").strip()
+        except asyncio.CancelledError:
+            watcher.cancel()
+            try:
+                await watcher
+            except Exception:
+                pass
+            raise
         finally:
-            await watcher
+            if not watcher.done():
+                watcher.cancel()
+            try:
+                await watcher
+            except Exception:
+                pass
 
         workspace_html = self._find_updated_html(before_html)
         return raw_reply, tool_trace_rows, workspace_html
+
+    def abort(self) -> bool:
+        """线程安全地立即中止当前正在运行的 Antigravity 协程。"""
+        with self._fut_lock:
+            fut = self._active_fut
+        if fut is not None and not fut.done():
+            return bool(fut.cancel())
+        return False
 
     def chat(
         self,
@@ -633,22 +664,46 @@ class AntigravitySessionRunner:
         system_prompt: str,
         report_step: ProgressCallback,
         timeout_sec: float = 180.0,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Tuple[str, List[List[str]], str]:
+        _check_cancelled(cancel_event)
         with self._op_lock:
+            _check_cancelled(cancel_event)
             loop = self._ensure_loop()
             fut = asyncio.run_coroutine_threadsafe(
                 self._chat_async(user_text, system_prompt, report_step),
                 loop,
             )
+            with self._fut_lock:
+                self._active_fut = fut
             try:
+                if cancel_event is not None and cancel_event.is_set():
+                    fut.cancel()
+                    raise TaskCancelledError("任务已被用户中止")
                 return fut.result(timeout=max(30.0, timeout_sec))
+            except (FutureCancelledError, asyncio.CancelledError):
+                try:
+                    asyncio.run_coroutine_threadsafe(self._close_agent_async(), loop).result(timeout=5.0)
+                except Exception:
+                    pass
+                raise TaskCancelledError("任务已被用户中止")
             except Exception:
+                if cancel_event is not None and cancel_event.is_set():
+                    try:
+                        asyncio.run_coroutine_threadsafe(self._close_agent_async(), loop).result(timeout=5.0)
+                    except Exception:
+                        pass
+                    raise TaskCancelledError("任务已被用户中止")
                 # 出现异常时回收受损会话，确保下次提问自动重连自愈
                 try:
                     asyncio.run_coroutine_threadsafe(self._close_agent_async(), loop).result(timeout=5.0)
                 except Exception:
                     pass
                 raise
+            finally:
+                with self._fut_lock:
+                    if self._active_fut is fut:
+                        self._active_fut = None
 
     def reset_session(self) -> None:
         with self._op_lock:
@@ -703,6 +758,23 @@ class QinlingMCPBridge:
         self._chat_history: List[Dict[str, str]] = []
         self._max_history_turns = max(1, min(int(self.llm_cfg.get("max_history_turns", 1024)), 4096))
         self._ag_runner: Optional[AntigravitySessionRunner] = None
+        self._http_lock = threading.Lock()
+        self._active_http_clients: Set[Any] = set()
+
+    def abort_active(self) -> None:
+        """立即中断当前会话正在进行的 Antigravity 协程或 OpenAI 兼容 HTTP 请求。"""
+        if self._ag_runner is not None:
+            try:
+                self._ag_runner.abort()
+            except Exception:
+                pass
+        with self._http_lock:
+            clients = list(self._active_http_clients)
+        for cli in clients:
+            try:
+                cli.close()
+            except Exception:
+                pass
 
     @staticmethod
     def _clip_history_text(text: str, limit: int = 1800) -> str:
@@ -881,6 +953,7 @@ class QinlingMCPBridge:
         self,
         user_text: str,
         emit_progress: ProgressCallback = _noop_progress,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Tuple[str, ReportContent, List[str]]:
         """
         执行用户发来的聊天消息，返回 (简要回复文本, ReportContent, 过程日志列表)。
@@ -889,9 +962,11 @@ class QinlingMCPBridge:
         steps: List[str] = []
 
         def report_step(stage: str, msg: str, pct: int) -> None:
+            _check_cancelled(cancel_event)
             steps.append(f"[{pct:02d}%] {msg}")
             emit_progress(stage, msg, pct)
 
+        _check_cancelled(cancel_event)
         report_step("received", f"收到指令: {text[:80]}", 5)
 
         if not text or text in {"/帮助", "/help", "帮助", "help"}:
@@ -912,12 +987,14 @@ class QinlingMCPBridge:
                 )
                 return msg, rep, steps
             reply, rep, st = self._dispatch_slash(text, steps, report_step)
+            _check_cancelled(cancel_event)
             self.append_history(text, reply)
             return reply, rep, st
 
         # 2. 已启用且配置了 API Key 时，走自然语言 LLM + MCP Tool-Calling 编排（携带多轮上下文）
         if self._is_llm_ready():
-            reply, rep, st = self._run_llm_agent(text, steps, report_step)
+            reply, rep, st = self._run_llm_agent(text, steps, report_step, cancel_event=cancel_event)
+            _check_cancelled(cancel_event)
             self.append_history(text, reply)
             return reply, rep, st
 
@@ -1475,7 +1552,9 @@ class QinlingMCPBridge:
         user_text: str,
         steps: List[str],
         report_step: ProgressCallback,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Tuple[str, ReportContent, List[str]]:
+        _check_cancelled(cancel_event)
         if self._ag_runner is None:
             self._ag_runner = AntigravitySessionRunner(
                 bridge=self,
@@ -1493,7 +1572,9 @@ class QinlingMCPBridge:
             system_prompt=system_prompt,
             report_step=report_step,
             timeout_sec=timeout_sec,
+            cancel_event=cancel_event,
         )
+        _check_cancelled(cancel_event)
         clean_reply, fenced_html = extract_visual_html(raw_reply)
         visual_html = workspace_html or fenced_html
         if visual_html and not clean_reply:
@@ -1532,9 +1613,11 @@ class QinlingMCPBridge:
         user_text: str,
         steps: List[str],
         report_step: ProgressCallback,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Tuple[str, ReportContent, List[str]]:
+        _check_cancelled(cancel_event)
         if self._resolve_llm_engine() == "antigravity":
-            return self._run_antigravity_agent(user_text, steps, report_step)
+            return self._run_antigravity_agent(user_text, steps, report_step, cancel_event=cancel_event)
 
         import httpx
 
@@ -1598,84 +1681,103 @@ class QinlingMCPBridge:
             return tc["id"], fn_name, fn_args, tool_result, f"{status_label}|{label}"
 
         with httpx.Client(timeout=timeout_sec) as client:
-            for turn in range(1, max_turns + 1):
-                pct = min(78, 15 + turn * 10)
-                report_step("thinking", f"第 {turn} 轮分析与规划（{model}）...", pct)
+            with self._http_lock:
+                self._active_http_clients.add(client)
+            try:
+                for turn in range(1, max_turns + 1):
+                    _check_cancelled(cancel_event)
+                    pct = min(78, 15 + turn * 10)
+                    report_step("thinking", f"第 {turn} 轮分析与规划（{model}）...", pct)
 
-                resp = client.post(
-                    f"{base_url}/chat/completions",
-                    headers=headers,
-                    json=build_payload(include_tools=True),
-                )
-                resp.raise_for_status()
-                body = resp.json()
-                choice = body["choices"][0]
-                msg = choice["message"]
-                messages.append(msg)
-
-                tool_calls = msg.get("tool_calls") or []
-                if not tool_calls:
-                    final_answer = (msg.get("content") or "").strip() or "任务已执行完成。"
-                    break
-
-                # 单轮多个工具并发执行，减少串行等待时间
-                for tc in tool_calls:
-                    fn_name = tc["function"]["name"]
-                    raw_args = tc["function"].get("arguments") or "{}"
-                    detail = fn_name
-                    if fn_name == "hub_call_tool":
-                        try:
-                            parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                            if isinstance(parsed_args, dict) and parsed_args.get("service") and parsed_args.get("tool_name"):
-                                detail = f"{parsed_args['service']}.{parsed_args['tool_name']}"
-                        except Exception:
-                            pass
-                    report_step("tool_call", f"调用本机 MCP: {detail}", min(82, pct + 5))
-
-                if len(tool_calls) == 1:
-                    results = [execute_single_tool(tool_calls[0])]
-                else:
-                    with ThreadPoolExecutor(max_workers=min(4, len(tool_calls))) as pool:
-                        results = list(pool.map(execute_single_tool, tool_calls))
-
-                for tc_id, fn_name, fn_args, tool_result, status_meta in results:
-                    status_label = status_meta.split("|", 1)[0]
-                    tool_trace_rows.append([
-                        str(turn),
-                        fn_name,
-                        status_label,
-                        _truncate_json(fn_args, 160).replace("\n", " "),
-                    ])
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc_id,
-                            "content": _truncate_json(tool_result, 5000),
-                        }
-                    )
-
-            # 若达到最大轮数仍未给出文本结论，补发一轮禁止调工具的强制总结，绝不浪费已查数据
-            if not final_answer:
-                report_step("thinking", "已收集足够数据，正在汇总最终结论...", 85)
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": "工具调用次数已达上限，请不要再调用任何工具，直接基于以上已获取的真实数据用简洁中文给出最终答案、关键数值与必要提示。",
-                    }
-                )
-                try:
-                    resp = client.post(
-                        f"{base_url}/chat/completions",
-                        headers=headers,
-                        json=build_payload(include_tools=False),
-                    )
+                    try:
+                        resp = client.post(
+                            f"{base_url}/chat/completions",
+                            headers=headers,
+                            json=build_payload(include_tools=True),
+                        )
+                    except Exception:
+                        _check_cancelled(cancel_event)
+                        raise
+                    _check_cancelled(cancel_event)
                     resp.raise_for_status()
                     body = resp.json()
-                    final_answer = (body["choices"][0]["message"].get("content") or "").strip()
-                except Exception as exc:
-                    report_step("warning", f"最终汇总请求异常: {exc}", 88)
+                    choice = body["choices"][0]
+                    msg = choice["message"]
+                    messages.append(msg)
+
+                    tool_calls = msg.get("tool_calls") or []
+                    if not tool_calls:
+                        final_answer = (msg.get("content") or "").strip() or "任务已执行完成。"
+                        break
+
+                    # 单轮多个工具并发执行，减少串行等待时间
+                    for tc in tool_calls:
+                        _check_cancelled(cancel_event)
+                        fn_name = tc["function"]["name"]
+                        raw_args = tc["function"].get("arguments") or "{}"
+                        detail = fn_name
+                        if fn_name == "hub_call_tool":
+                            try:
+                                parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                                if isinstance(parsed_args, dict) and parsed_args.get("service") and parsed_args.get("tool_name"):
+                                    detail = f"{parsed_args['service']}.{parsed_args['tool_name']}"
+                            except Exception:
+                                pass
+                        report_step("tool_call", f"调用本机 MCP: {detail}", min(82, pct + 5))
+
+                    if len(tool_calls) == 1:
+                        results = [execute_single_tool(tool_calls[0])]
+                    else:
+                        with ThreadPoolExecutor(max_workers=min(4, len(tool_calls))) as pool:
+                            results = list(pool.map(execute_single_tool, tool_calls))
+
+                    _check_cancelled(cancel_event)
+                    for tc_id, fn_name, fn_args, tool_result, status_meta in results:
+                        status_label = status_meta.split("|", 1)[0]
+                        tool_trace_rows.append([
+                            str(turn),
+                            fn_name,
+                            status_label,
+                            _truncate_json(fn_args, 160).replace("\n", " "),
+                        ])
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc_id,
+                                "content": _truncate_json(tool_result, 5000),
+                            }
+                        )
+
+                # 若达到最大轮数仍未给出文本结论，补发一轮禁止调工具的强制总结，绝不浪费已查数据
                 if not final_answer:
-                    final_answer = "已达到最大工具调用轮数，请展开下方本机 MCP 调用轨迹查看执行记录。"
+                    _check_cancelled(cancel_event)
+                    report_step("thinking", "已收集足够数据，正在汇总最终结论...", 85)
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": "工具调用次数已达上限，请不要再调用任何工具，直接基于以上已获取的真实数据用简洁中文给出最终答案、关键数值与必要提示。",
+                        }
+                    )
+                    try:
+                        resp = client.post(
+                            f"{base_url}/chat/completions",
+                            headers=headers,
+                            json=build_payload(include_tools=False),
+                        )
+                        _check_cancelled(cancel_event)
+                        resp.raise_for_status()
+                        body = resp.json()
+                        final_answer = (body["choices"][0]["message"].get("content") or "").strip()
+                    except TaskCancelledError:
+                        raise
+                    except Exception as exc:
+                        _check_cancelled(cancel_event)
+                        report_step("warning", f"最终汇总请求异常: {exc}", 88)
+                    if not final_answer:
+                        final_answer = "已达到最大工具调用轮数，请展开下方本机 MCP 调用轨迹查看执行记录。"
+            finally:
+                with self._http_lock:
+                    self._active_http_clients.discard(client)
 
         clean_reply, visual_html = extract_visual_html(final_answer)
         if visual_html:

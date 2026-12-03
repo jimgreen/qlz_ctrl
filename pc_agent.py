@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from mcp_bridge import QinlingMCPBridge
+from mcp_bridge import QinlingMCPBridge, TaskCancelledError
 from report_builder import TaskHistoryStore, export_report
 
 try:
@@ -328,6 +328,7 @@ class ClientSession:
         self.last_active_ts = time.time()
         self.active_tasks = 0
         self._lock = threading.Lock()
+        self._active_cancels: Dict[str, threading.Event] = {}
 
         base = f"{topic_prefix}/{device_id}"
         if scoped_topics:
@@ -352,6 +353,33 @@ class ClientSession:
             self.active_tasks = max(0, self.active_tasks - 1)
             self.last_active_ts = time.time()
         self.semaphore.release()
+
+    def register_cancel(self, req_id: str) -> threading.Event:
+        ev = threading.Event()
+        with self._lock:
+            self._active_cancels[req_id] = ev
+        return ev
+
+    def unregister_cancel(self, req_id: str) -> None:
+        with self._lock:
+            self._active_cancels.pop(req_id, None)
+
+    def cancel_tasks(self, target_req_id: Optional[str] = None) -> List[str]:
+        """中止当前客户端指定或全部运行中的任务（仅影响本客户端）。"""
+        cancelled: List[str] = []
+        with self._lock:
+            if target_req_id:
+                ev = self._active_cancels.get(target_req_id)
+                if ev is not None:
+                    ev.set()
+                    cancelled.append(target_req_id)
+            else:
+                for rid, ev in self._active_cancels.items():
+                    ev.set()
+                    cancelled.append(rid)
+        if cancelled:
+            self.mcp_bridge.abort_active()
+        return cancelled
 
 
 class ClientSessionManager:
@@ -639,7 +667,10 @@ class RemoteControlAgent:
         req_id: str,
         file_meta: Dict[str, Any],
         progress_seq_start: int = 90,
+        cancel_event: Optional[threading.Event] = None,
     ) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise TaskCancelledError("任务已被用户中止")
         file_path = Path(file_meta["path"])
         raw_bytes = file_path.read_bytes()
         max_bytes = int(self.cfg["max_file_mb"] * 1024 * 1024)
@@ -651,6 +682,8 @@ class RemoteControlAgent:
         chunks = slice_file_chunks(raw_bytes, CHUNK_RAW_BYTES)
         total = len(chunks)
         for idx, b64_part in enumerate(chunks):
+            if cancel_event is not None and cancel_event.is_set():
+                raise TaskCancelledError("任务已被用户中止")
             info = self._publish_json(
                 session.topic_file,
                 {
@@ -727,22 +760,42 @@ class RemoteControlAgent:
             self._publish_resp(session, req_id, code, message, {})
             return
 
+        # 高优先级中止通道：绕过并发槽限制，立刻中止当前客户端自己的运行中任务
+        if parsed["action"] == "cancel":
+            target_rid = str(parsed["params"].get("target_req_id") or "").strip() or None
+            cancelled_ids = session.cancel_tasks(target_req_id=target_rid)
+            LOGGER.info("收到中止指令 client=%s target=%s cancelled=%s", session.client_id, target_rid, cancelled_ids)
+            self._publish_resp(
+                session,
+                req_id,
+                0,
+                "ok",
+                {"cancelled_req_ids": cancelled_ids, "count": len(cancelled_ids)},
+            )
+            return
+
         # 每个客户端独立并发配额，防止单客户端洪峰拖垮其他客户端
         if not session.try_acquire():
             LOGGER.warning("客户端并发超限 client=%s req_id=%s", session.client_id, req_id)
             self._publish_resp(session, req_id, 429, "too many concurrent tasks for this client", {})
             return
 
-        self.executor.submit(self._execute_async, session, parsed)
+        cancel_event = session.register_cancel(req_id)
+        self.executor.submit(self._execute_async, session, parsed, cancel_event)
 
-    def _execute_async(self, session: ClientSession, parsed: Dict[str, Any]) -> None:
+    def _execute_async(
+        self,
+        session: ClientSession,
+        parsed: Dict[str, Any],
+        cancel_event: Optional[threading.Event] = None,
+    ) -> None:
         req_id = parsed["req_id"]
         action = parsed["action"]
         params = parsed["params"]
 
         try:
             if action == "chat":
-                self._handle_chat_action(session, req_id, params)
+                self._handle_chat_action(session, req_id, params, cancel_event=cancel_event)
                 return
             if action == "history_list":
                 items = self.history.list_tasks(
@@ -753,26 +806,37 @@ class RemoteControlAgent:
                 self._publish_resp(session, req_id, 0, "ok", {"items": items, "count": len(items)})
                 return
             if action == "history_fetch_file":
-                self._handle_fetch_history_file(session, req_id, params)
+                self._handle_fetch_history_file(session, req_id, params, cancel_event=cancel_event)
                 return
 
             handler = ACTION_HANDLERS.get(action)
             if handler is None:
-                available = sorted(list(ACTION_HANDLERS.keys()) + ["chat", "history_list", "history_fetch_file"])
+                available = sorted(list(ACTION_HANDLERS.keys()) + ["chat", "cancel", "history_list", "history_fetch_file"])
                 self._publish_resp(session, req_id, 404, f"unknown action: {action}", {"available": available})
                 return
 
             result = handler(params)
             LOGGER.info("指令执行成功 client=%s action=%s req_id=%s", session.client_id, action, req_id)
             self._publish_resp(session, req_id, 0, "ok", result)
+        except TaskCancelledError:
+            LOGGER.info("指令已被用户中止 client=%s action=%s req_id=%s", session.client_id, action, req_id)
+            self._emit_progress(session, req_id, 998, "cancelled", "指令已由用户中止", 100)
+            self._publish_resp(session, req_id, 499, "任务已中止", {"cancelled": True})
         except Exception as exc:
             LOGGER.exception("异步任务异常 client=%s action=%s req_id=%s", session.client_id, action, req_id)
             self._emit_progress(session, req_id, 999, "error", f"执行失败: {exc}", 100)
             self._publish_resp(session, req_id, 500, f"handler error: {exc}", {})
         finally:
+            session.unregister_cancel(req_id)
             session.release()
 
-    def _handle_chat_action(self, session: ClientSession, req_id: str, params: Dict[str, Any]) -> None:
+    def _handle_chat_action(
+        self,
+        session: ClientSession,
+        req_id: str,
+        params: Dict[str, Any],
+        cancel_event: Optional[threading.Event] = None,
+    ) -> None:
         user_text = str(params.get("text", "")).strip()
         output_format = str(params.get("output_format", "html")).strip().lower()
         if output_format == "word":
@@ -783,12 +847,21 @@ class RemoteControlAgent:
         seq_counter = {"n": 0}
 
         def on_progress(stage: str, text: str, percent: int) -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise TaskCancelledError("任务已被用户中止")
             seq_counter["n"] += 1
             self._emit_progress(session, req_id, seq_counter["n"], stage, text, percent)
 
-        reply_text, report, steps = session.mcp_bridge.handle_chat(user_text, emit_progress=on_progress)
+        reply_text, report, steps = session.mcp_bridge.handle_chat(
+            user_text,
+            emit_progress=on_progress,
+            cancel_event=cancel_event,
+        )
 
-        # 若 AI 生成了交互式可视化网页（raw_html），即使前端选「仅文字」也自动下发 .html 以便右栏直接渲染
+        if cancel_event is not None and cancel_event.is_set():
+            raise TaskCancelledError("任务已被用户中止")
+
+        # 若 AI 生成了交互式可视化网页（raw_html），即使前端选「仅文字」也自动下发 .html 以便结果页直接渲染
         effective_format = output_format
         if report.raw_html and effective_format == "none":
             effective_format = "html"
@@ -798,7 +871,13 @@ class RemoteControlAgent:
             on_progress("export", f"正在生成 {effective_format.upper()} 报告...", 88)
             base_name = f"rpt_{time.strftime('%Y%m%d_%H%M%S')}_{req_id[:8]}"
             file_meta = export_report(report, effective_format, session.reports_dir, base_name)
-            self._send_file_chunks(session, req_id, file_meta, progress_seq_start=seq_counter["n"] + 1)
+            self._send_file_chunks(
+                session,
+                req_id,
+                file_meta,
+                progress_seq_start=seq_counter["n"] + 1,
+                cancel_event=cancel_event,
+            )
 
         self.history.save_task(
             req_id=req_id,
@@ -829,7 +908,13 @@ class RemoteControlAgent:
         LOGGER.info("对话指令完成 client=%s req_id=%s format=%s", session.client_id, req_id, output_format)
         self._publish_resp(session, req_id, 0, "ok", resp_data)
 
-    def _handle_fetch_history_file(self, session: ClientSession, req_id: str, params: Dict[str, Any]) -> None:
+    def _handle_fetch_history_file(
+        self,
+        session: ClientSession,
+        req_id: str,
+        params: Dict[str, Any],
+        cancel_event: Optional[threading.Event] = None,
+    ) -> None:
         file_id = str(params.get("file_id", "")).strip()
         if not file_id:
             self._publish_resp(session, req_id, 400, "missing file_id", {})
@@ -849,7 +934,7 @@ class RemoteControlAgent:
             "size": rec["file_size"],
             "sha256": rec["sha256"],
         }
-        self._send_file_chunks(session, req_id, file_meta, progress_seq_start=1)
+        self._send_file_chunks(session, req_id, file_meta, progress_seq_start=1, cancel_event=cancel_event)
         self._publish_resp(
             session,
             req_id,

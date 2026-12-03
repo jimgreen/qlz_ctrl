@@ -568,6 +568,49 @@ class TestRemoteControlProto(unittest.TestCase):
         )
         self.assertEqual(b_ds._resolve_llm_engine(), "openai_compat")
 
+    def test_per_client_task_cancellation_isolated(self) -> None:
+        import threading
+        from mcp_bridge import TaskCancelledError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = {
+                "device_id": "pc01",
+                "topic_prefix": "ctrl",
+                "app_secret": self.secret,
+                "max_skew_sec": 60,
+                "per_client_concurrency": 1,
+                "clients": {},
+                "mcp": {"mcp_dir": "d:/qinling/mcp", "config_path": "", "allow_control": False},
+                "llm": {"enabled": False},
+            }
+            mgr = ClientSessionManager(cfg, Path(tmp) / "reports")
+            s_a = mgr.get_or_create("client_a")
+            s_b = mgr.get_or_create("client_b")
+
+            # 模拟 client_a 正在执行一个耗时任务且并发槽已满
+            self.assertTrue(s_a.try_acquire())
+            ev_a = s_a.register_cancel("req-a-slow")
+            ev_b = s_b.register_cancel("req-b-ok")
+
+            # 中止 client_a 仅置位 ev_a，不影响 client_b
+            cancelled = s_a.cancel_tasks(target_req_id="req-a-slow")
+            self.assertEqual(cancelled, ["req-a-slow"])
+            self.assertTrue(ev_a.is_set())
+            self.assertFalse(ev_b.is_set())
+
+            # 携带已置位 cancel_event 执行 handle_chat 立刻抛出 TaskCancelledError，且不污染上下文
+            with self.assertRaises(TaskCancelledError):
+                s_a.mcp_bridge.handle_chat("/服务", cancel_event=ev_a)
+            self.assertEqual(s_a.mcp_bridge.get_history_snapshot(), [])
+
+            # client_b 未被取消，正常完成执行
+            reply_b, _, _ = s_b.mcp_bridge.handle_chat("/帮助", cancel_event=ev_b)
+            self.assertIn("/巡检", reply_b)
+
+            s_a.unregister_cancel("req-a-slow")
+            s_a.release()
+            s_b.unregister_cancel("req-b-ok")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
