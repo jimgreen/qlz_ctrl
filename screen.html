@@ -636,31 +636,49 @@
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .err-text { font-size: 12px; color: var(--danger); min-height: 16px; }
 
-    /* 二维码卡片与沉浸式自动全屏 */
+    /* 二维码卡片（居中占约 1/2 视口区域）与沉浸式自动全屏 */
+    .modal-qr-half {
+      width: min(52vw, 720px);
+      max-width: 92vw;
+      min-height: min(50vh, 460px);
+      max-height: 88dvh;
+    }
     .qr-box {
-      display: flex; flex-direction: column; align-items: center; gap: 8px;
-      padding: 12px; background: var(--bg-canvas); border: var(--border); border-radius: 10px;
+      flex: 1;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+      padding: 16px; background: var(--bg-canvas); border: var(--border); border-radius: 10px;
     }
     .qr-canvas-wrap {
-      padding: 10px; background: #FFFFFF; border-radius: 8px; line-height: 0;
-      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+      padding: 14px; background: #FFFFFF; border-radius: 10px; line-height: 0;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.28);
     }
-    .qr-canvas-wrap canvas, .qr-canvas-wrap svg { display: block; width: 224px; height: 224px; }
+    .qr-canvas-wrap canvas, .qr-canvas-wrap svg {
+      display: block;
+      width: clamp(200px, min(36vh, 36vw), 360px);
+      height: clamp(200px, min(36vh, 36vw), 360px);
+    }
     .qr-cid-pill {
-      font-family: var(--font-mono); font-size: 12px; font-weight: 600;
-      padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+      font-family: var(--font-mono); font-size: 13px; font-weight: 600;
+      padding: 3px 11px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+    }
+    .qr-countdown {
+      font-family: var(--font-mono); font-size: 11.5px; font-weight: 600;
+      padding: 1px 7px; border-radius: 999px; background: var(--warn-soft); color: var(--warn);
     }
     body.is-immersive-fs .topbar,
     body.is-immersive-fs .status-strip { display: none !important; }
-    .immersive-exit-btn {
+    .immersive-float-tools {
       position: fixed; top: 8px; right: 8px; z-index: 280;
+      display: none; align-items: center; gap: 6px;
+    }
+    body.is-immersive-fs .immersive-float-tools { display: inline-flex; }
+    .immersive-exit-btn {
       width: 30px; height: 30px; border-radius: 999px;
       border: var(--border-strong); background: color-mix(in srgb, var(--bg-surface) 78%, transparent);
-      color: var(--text-primary); display: none; align-items: center; justify-content: center;
+      color: var(--text-primary); display: inline-flex; align-items: center; justify-content: center;
       cursor: pointer; opacity: 0.45; transition: opacity 150ms ease, background 150ms ease;
     }
     .immersive-exit-btn:hover { opacity: 1; background: var(--bg-surface); border-color: var(--accent); }
-    body.is-immersive-fs .immersive-exit-btn { display: inline-flex; }
     .immersive-exit-btn svg { width: 14px; height: 14px; }
 
     @media (max-width: 900px) {
@@ -937,20 +955,33 @@
   </div>
 
   <div class="toast-bar" id="toastBar"></div>
-  <button id="btnExitImmersive" class="immersive-exit-btn" type="button" data-i18n-title="btn.exitFullscreen" title="退出全屏" aria-label="Exit Fullscreen">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <polyline points="4 14 10 14 10 20"></polyline>
-      <polyline points="20 10 14 10 14 4"></polyline>
-      <line x1="14" y1="10" x2="21" y2="3"></line>
-      <line x1="3" y1="21" x2="10" y2="14"></line>
-    </svg>
-  </button>
+  <div class="immersive-float-tools">
+    <button id="btnImmersiveQr" class="immersive-exit-btn" type="button" data-i18n-title="btn.shareQr" title="扫码打开 / 下载大屏" aria-label="QR Code">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+        <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+        <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+        <path d="M14 14h3v3h-3z"></path><path d="M20 14v3h-3"></path><path d="M14 20h7"></path>
+      </svg>
+    </button>
+    <button id="btnExitImmersive" class="immersive-exit-btn" type="button" data-i18n-title="btn.exitFullscreen" title="退出全屏" aria-label="Exit Fullscreen">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="4 14 10 14 10 20"></polyline>
+        <polyline points="20 10 14 10 14 4"></polyline>
+        <line x1="14" y1="10" x2="21" y2="3"></line>
+        <line x1="3" y1="21" x2="10" y2="14"></line>
+      </svg>
+    </button>
+  </div>
 
-  <!-- 扫码投屏 / 下载大屏二维码弹窗 -->
+  <!-- 扫码投屏 / 下载大屏二维码弹窗（默认隐藏，点击开关居中占约 1/2 区域显示，30 秒后自动隐藏） -->
   <div class="modal-mask" id="qrModal" role="dialog" aria-modal="true">
-    <div class="modal">
+    <div class="modal modal-qr-half">
       <div class="modal-head">
-        <h3 data-i18n="modal.qrTitle">扫码打开大屏（自动全屏）</h3>
+        <div class="row-gap">
+          <h3 data-i18n="modal.qrTitle">扫码打开大屏（自动全屏）</h3>
+          <span class="qr-countdown" id="qrCountdown">30s</span>
+        </div>
         <button id="btnCloseQr" class="btn btn-sm" type="button">×</button>
       </div>
       <div class="modal-body">
@@ -2890,12 +2921,45 @@
       renderQrInto(document.getElementById("qrCanvasWrap"), fullUrl);
     }
 
+    const QR_AUTO_HIDE_SEC = 30;
+    let qrHideTimer = null;
+    let qrTickTimer = null;
+
+    function closeQrModal() {
+      const modal = document.getElementById("qrModal");
+      if (modal) modal.classList.remove("open");
+      const btn = document.getElementById("btnShareQr");
+      if (btn) btn.classList.remove("is-active");
+      clearTimeout(qrHideTimer); qrHideTimer = null;
+      clearInterval(qrTickTimer); qrTickTimer = null;
+    }
+
     function openQrModal() {
       if (!isCfgValid(state.cfg)) { openBindModal(); return; }
+      const modal = document.getElementById("qrModal");
+      if (modal && modal.classList.contains("open")) {
+        closeQrModal();
+        return;
+      }
       const baseInput = document.getElementById("qrBaseUrl");
       if (baseInput && !baseInput.value.trim()) baseInput.value = getPublicScreenBaseUrl();
-      document.getElementById("qrModal").classList.add("open");
+      modal.classList.add("open");
+      const btn = document.getElementById("btnShareQr");
+      if (btn) btn.classList.add("is-active");
       refreshQrModal();
+
+      // 30 秒倒计时后自动隐藏
+      clearTimeout(qrHideTimer);
+      clearInterval(qrTickTimer);
+      let left = QR_AUTO_HIDE_SEC;
+      const cdEl = document.getElementById("qrCountdown");
+      if (cdEl) cdEl.textContent = `${left}s`;
+      qrTickTimer = setInterval(() => {
+        left -= 1;
+        if (cdEl) cdEl.textContent = `${Math.max(0, left)}s`;
+        if (left <= 0) closeQrModal();
+      }, 1000);
+      qrHideTimer = setTimeout(closeQrModal, QR_AUTO_HIDE_SEC * 1000);
     }
 
     function downloadBoundScreenHtml() {
@@ -3064,8 +3128,9 @@
       document.getElementById("themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
       document.getElementById("langSelect").addEventListener("change", (e) => { currentLang = e.target.value; localStorage.setItem(STORAGE_KEY_LANG, currentLang); applyI18n(); });
       document.getElementById("btnShareQr").addEventListener("click", openQrModal);
-      document.getElementById("btnCloseQr").addEventListener("click", () => document.getElementById("qrModal").classList.remove("open"));
-      document.getElementById("btnDoneQr").addEventListener("click", () => document.getElementById("qrModal").classList.remove("open"));
+      document.getElementById("btnImmersiveQr").addEventListener("click", openQrModal);
+      document.getElementById("btnCloseQr").addEventListener("click", closeQrModal);
+      document.getElementById("btnDoneQr").addEventListener("click", closeQrModal);
       document.getElementById("qrBaseUrl").addEventListener("input", refreshQrModal);
       document.getElementById("btnCopyQrUrl").addEventListener("click", (e) => {
         copyTextWithFeedback(document.getElementById("qrFullUrl").value, e.currentTarget);
@@ -3135,14 +3200,16 @@
       ["bindModal", "qrModal", "confirmModal"].forEach((id) => {
         document.getElementById(id).addEventListener("click", (e) => {
           if (e.target !== e.currentTarget) return;
-          if (id === "confirmModal") closeConfirmModal(); else e.currentTarget.classList.remove("open");
+          if (id === "confirmModal") closeConfirmModal();
+          else if (id === "qrModal") closeQrModal();
+          else e.currentTarget.classList.remove("open");
         });
       });
       document.addEventListener("keydown", (e) => {
         if (e.key !== "Escape") return;
         setPrefsOpen(false); setActionMenuOpen(false); closeContextMenu();
         if (document.getElementById("confirmModal").classList.contains("open")) closeConfirmModal();
-        else if (document.getElementById("qrModal").classList.contains("open")) document.getElementById("qrModal").classList.remove("open");
+        else if (document.getElementById("qrModal").classList.contains("open")) closeQrModal();
         else if (document.getElementById("bindModal").classList.contains("open")) document.getElementById("bindModal").classList.remove("open");
         else if (document.body.classList.contains("is-immersive-fs")) exitAllFullscreen();
         else if (sbState.open && isSidebarFloatingEffective()) setSidebarOpen(false);
