@@ -1184,6 +1184,128 @@ class TestRemoteControlProto(unittest.TestCase):
             self.assertEqual([r["req_id"] for r in store.list_tasks(client_id="cli_b")], ["req-b1"])
             self.assertTrue(f3.exists())
 
+    def test_screen_readonly_channel_isolation_and_anti_crosstalk(self) -> None:
+        from pc_agent import (
+            compute_screen_secret,
+            parse_screen_req_topic,
+            verify_screen_request,
+        )
+
+        # 1) 只读大屏主题解析
+        self.assertEqual(
+            parse_screen_req_topic("ctrl/pc01/screen_req/mob-aaa111/scr1-99aa", "ctrl", "pc01"),
+            (True, "mob-aaa111", "scr1-99aa"),
+        )
+        self.assertEqual(
+            parse_screen_req_topic("ctrl/pc01/screen_req/mob-aaa111", "ctrl", "pc01"),
+            (False, None, None),
+        )
+        self.assertEqual(
+            parse_screen_req_topic("ctrl/pc01/screen_req/../scr1", "ctrl", "pc01"),
+            (False, None, None),
+        )
+
+        master_secret = "master-secret-key-xyz"
+        sec_a = compute_screen_secret(master_secret, "mob-a")
+        sec_b = compute_screen_secret(master_secret, "mob-b")
+        self.assertNotEqual(sec_a, sec_b)
+        self.assertNotEqual(sec_a, master_secret)
+
+        guard = ReplayGuard(ttl_sec=120)
+        now = 1700000000
+
+        def _sign(secret: str, req_id: str, action: str, params: dict) -> str:
+            sig = compute_hmac_sha256(secret, req_id, now, action, params)
+            return json.dumps({"req_id": req_id, "ts": now, "action": action, "params": params, "sig": sig})
+
+        # 2) 合法只读拉取（history_list / history_fetch_file）通过
+        raw_ok = _sign(sec_a, "sreq-1", "history_list", {"target_client_id": "mob-a", "screen_id": "scr-1", "limit": 20})
+        code, _, parsed, _ = verify_screen_request(
+            raw_ok, master_secret, guard, target_client_id="mob-a", screen_id="scr-1", now_ts=now
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(parsed["action"], "history_list")
+
+        # 3) 重放同 req_id 被拒 409
+        code_rep, _, _, _ = verify_screen_request(
+            raw_ok, master_secret, guard, target_client_id="mob-a", screen_id="scr-1", now_ts=now
+        )
+        self.assertEqual(code_rep, 409)
+
+        # 4) 跨手机防串台：用手机 A 的只读密钥查询手机 B，必被拒 401
+        raw_cross = _sign(sec_a, "sreq-cross", "history_list", {"target_client_id": "mob-b", "screen_id": "scr-1"})
+        code_cross, _, _, _ = verify_screen_request(
+            raw_cross, master_secret, guard, target_client_id="mob-b", screen_id="scr-1", now_ts=now
+        )
+        self.assertEqual(code_cross, 401)
+
+        # 5) 载荷 binding 与主题不匹配必被拒 403
+        raw_mismatch = _sign(sec_a, "sreq-mis", "history_list", {"target_client_id": "mob-a", "screen_id": "scr-other"})
+        code_mis, _, _, _ = verify_screen_request(
+            raw_mismatch, master_secret, guard, target_client_id="mob-a", screen_id="scr-1", now_ts=now
+        )
+        self.assertEqual(code_mis, 403)
+
+        # 6) 任何写操作（chat / cancel / steer / history_delete / history_clear）一律 403 read-only 拒绝
+        for forbidden_act in ("chat", "cancel", "steer", "history_delete", "history_clear", "ping"):
+            raw_w = _sign(
+                sec_a,
+                f"sreq-w-{forbidden_act}",
+                forbidden_act,
+                {"target_client_id": "mob-a", "screen_id": "scr-1", "text": "恶意指令"},
+            )
+            c_w, m_w, _, _ = verify_screen_request(
+                raw_w, master_secret, guard, target_client_id="mob-a", screen_id="scr-1", now_ts=now
+            )
+            self.assertEqual(c_w, 403, f"expected 403 for {forbidden_act}, got {c_w} {m_w}")
+            self.assertIn("read-only", m_w)
+
+    def test_screen_html_js_syntax_css_vars_and_derived_secret_match(self) -> None:
+        from pc_agent import compute_screen_secret
+
+        html_path = Path(__file__).resolve().parent / "screen.html"
+        self.assertTrue(html_path.exists())
+        html = html_path.read_text(encoding="utf-8")
+
+        # 1) 确认无写操作输入框、无上行 cmd 主题、无远端删除/清空调用且 CSS 变量零缺失
+        self.assertNotIn("<textarea", html)
+        self.assertNotIn('"history_delete"', html)
+        self.assertNotIn('"history_clear"', html)
+        self.assertNotIn("/cmd/", html)
+        style = re.search(r"<style>(.*?)</style>", html, re.S).group(1)
+        defined = set(re.findall(r"(--[a-zA-Z0-9_-]+)\s*:", style))
+        used = set(re.findall(r"var\((--[a-zA-Z0-9_-]+)", style))
+        self.assertEqual(sorted(used - defined), [])
+
+        # 2) 使用 node 校验 screen.html 内嵌 JS 语法，并验证派生密钥与 Python compute_screen_secret 完全一致
+        if shutil.which("node") is None:
+            self.skipTest("node 未安装，跳过前端 JS 语法与跨端派生密钥检查")
+        script_m = re.search(r"<script>\s*([\s\S]*?)\s*</script>\s*</body>", html)
+        self.assertIsNotNone(script_m)
+        js_code = script_m.group(1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            js_file = Path(tmp) / "screen.js"
+            js_file.write_text(js_code, encoding="utf-8")
+            chk = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, chk.stderr)
+
+            # 提取 hmacSha256Hex 及依赖验证与 Python compute_screen_secret 一致
+            extract_end = js_code.index("/* ==================== 3.")
+            crypto_js = js_code[:extract_end]
+            probe = (
+                "const window = {};\n"
+                + crypto_js
+                + "\n(async () => {\n"
+                + "  const s = await hmacSha256Hex('demo-master-secret', 'screen:mob-12345678');\n"
+                + "  console.log(s);\n"
+                + "})();\n"
+            )
+            probe_file = Path(tmp) / "probe.js"
+            probe_file.write_text(probe, encoding="utf-8")
+            res = subprocess.run(["node", str(probe_file)], capture_output=True, text=True, check=True)
+            self.assertEqual(res.stdout.strip(), compute_screen_secret("demo-master-secret", "mob-12345678"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

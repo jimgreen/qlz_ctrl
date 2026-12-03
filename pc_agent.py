@@ -60,6 +60,7 @@ LOGGER = logging.getLogger("pc_agent")
 START_MONO = time.monotonic()
 CHUNK_RAW_BYTES = 48 * 1024  # 每片 48KB 原始字节，Base64 后约 64KB
 CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+SCREEN_ALLOWED_ACTIONS = frozenset({"history_list", "history_fetch_file"})
 
 ActionHandler = Callable[[Dict[str, Any]], Dict[str, Any]]
 ACTION_HANDLERS: Dict[str, ActionHandler] = {}
@@ -131,6 +132,35 @@ def parse_cmd_topic(topic: str, topic_prefix: str, device_id: str) -> Tuple[bool
         if cid:
             return True, cid
     return False, None
+
+
+def parse_screen_req_topic(topic: str, topic_prefix: str, device_id: str) -> Tuple[bool, Optional[str], Optional[str]]:
+    """
+    解析只读大屏上行查询主题。
+    格式：{topic_prefix}/{device_id}/screen_req/{target_client_id}/{screen_id}
+    返回 (is_valid, target_client_id, screen_id)。
+    """
+    prefix = f"{topic_prefix}/{device_id}/screen_req/"
+    if not topic.startswith(prefix):
+        return False, None, None
+    rest = topic[len(prefix) :]
+    parts = rest.split("/")
+    if len(parts) != 2:
+        return False, None, None
+    target_cid = sanitize_client_id(parts[0])
+    screen_id = sanitize_client_id(parts[1])
+    if not target_cid or not screen_id:
+        return False, None, None
+    return True, target_cid, screen_id
+
+
+def compute_screen_secret(app_secret: str, target_client_id: str) -> str:
+    """
+    从主 APP_SECRET 派生指定手机客户端专属的只读投屏密钥（HMAC-SHA256）。
+    大屏端仅持有该派生密钥，无法冒充手机发送写指令，也无法跨手机串台查询。
+    """
+    msg = f"screen:{target_client_id}".encode("utf-8")
+    return hmac.new(app_secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
 
 
 def canonical_json(obj: Any) -> str:
@@ -264,6 +294,83 @@ def verify_request(
     )
 
 
+def verify_screen_request(
+    raw_payload: str,
+    app_secret: str,
+    replay_guard: ReplayGuard,
+    *,
+    target_client_id: str,
+    screen_id: str,
+    max_skew_sec: int = 60,
+    now_ts: Optional[int] = None,
+) -> Tuple[int, str, Optional[Dict[str, Any]], str]:
+    """
+    校验只读大屏上行请求：
+    1. 使用按 target_client_id 派生的只读密钥验签（防跨手机串台）；
+    2. 强制要求 params.target_client_id 与 params.screen_id 与主题严格一致；
+    3. 强制白名单仅放行只读动作（history_list / history_fetch_file），任何写操作一律返回 403。
+    """
+    current_ts = int(time.time()) if now_ts is None else int(now_ts)
+    try:
+        payload = json.loads(raw_payload)
+    except Exception:
+        return 400, "invalid json", None, ""
+
+    if not isinstance(payload, dict):
+        return 400, "payload must be json object", None, ""
+
+    req_id = payload.get("req_id")
+    ts = payload.get("ts")
+    action = payload.get("action")
+    params = payload.get("params", {})
+    sig = payload.get("sig")
+
+    if not isinstance(req_id, str) or not req_id.strip():
+        return 400, "missing req_id", None, ""
+    if not isinstance(ts, int) or isinstance(ts, bool):
+        return 400, "invalid ts", None, req_id
+    if not isinstance(action, str) or not action.strip():
+        return 400, "missing action", None, req_id
+    if not isinstance(params, dict):
+        return 400, "params must be json object", None, req_id
+    if not isinstance(sig, str) or not sig:
+        return 401, "missing signature", None, req_id
+
+    if abs(current_ts - ts) > max_skew_sec:
+        return 403, f"timestamp expired (skew > {max_skew_sec}s)", None, req_id
+
+    screen_secret = compute_screen_secret(app_secret, target_client_id)
+    expected_sig = compute_hmac_sha256(screen_secret, req_id, ts, action, params)
+    if not hmac.compare_digest(expected_sig, sig.lower()):
+        return 401, "invalid screen signature", None, req_id
+
+    signed_target = sanitize_client_id(params.get("target_client_id"))
+    signed_screen = sanitize_client_id(params.get("screen_id"))
+    if signed_target != target_client_id or signed_screen != screen_id:
+        return 403, "screen binding mismatch", None, req_id
+
+    if action not in SCREEN_ALLOWED_ACTIONS:
+        return 403, f"read-only screen: action '{action}' forbidden", None, req_id
+
+    if replay_guard.is_seen(req_id, now=float(current_ts)):
+        return 409, "replay detected", None, req_id
+    replay_guard.mark_seen(req_id, now=float(current_ts))
+
+    return (
+        0,
+        "ok",
+        {
+            "req_id": req_id,
+            "ts": ts,
+            "action": action,
+            "params": params,
+            "target_client_id": target_client_id,
+            "screen_id": screen_id,
+        },
+        req_id,
+    )
+
+
 def verify_and_dispatch(
     raw_payload: str,
     app_secret: str,
@@ -338,6 +445,8 @@ class ClientSession:
         self._lock = threading.Lock()
         self._active_cancels: Dict[str, threading.Event] = {}
         self._active_steers: Dict[str, List[str]] = {}
+        self._screen_replay_guards: Dict[str, ReplayGuard] = {}
+        self._max_skew_sec = max_skew_sec
 
         base = f"{topic_prefix}/{device_id}"
         if scoped_topics:
@@ -397,6 +506,18 @@ class ClientSession:
                 if matched_rid in self._active_steers:
                     self._active_steers[matched_rid].append(clean)
         return ok, mode, matched_rid
+
+    def get_screen_replay_guard(self, screen_id: str) -> ReplayGuard:
+        """为绑定到当前客户端的每块只读大屏分配独立防重放表，避免 N 屏互相干扰。"""
+        with self._lock:
+            guard = self._screen_replay_guards.get(screen_id)
+            if guard is None:
+                if len(self._screen_replay_guards) >= 64:
+                    oldest_key = next(iter(self._screen_replay_guards.keys()))
+                    self._screen_replay_guards.pop(oldest_key, None)
+                guard = ReplayGuard(ttl_sec=max(120, self._max_skew_sec * 2))
+                self._screen_replay_guards[screen_id] = guard
+            return guard
 
     def cancel_tasks(self, target_req_id: Optional[str] = None) -> List[str]:
         """中止当前客户端指定或全部运行中的任务（仅影响本客户端）。"""
@@ -694,6 +815,7 @@ class RemoteControlAgent:
         self.topic_status = f"{prefix}/{self.device_id}/status"
         self.topic_cmd_legacy = f"{prefix}/{self.device_id}/cmd"
         self.topic_cmd_wildcard = f"{prefix}/{self.device_id}/cmd/+"
+        self.topic_screen_req_wildcard = f"{prefix}/{self.device_id}/screen_req/+/+"
 
         self.executor = ThreadPoolExecutor(
             max_workers=cfg["max_workers"],
@@ -798,25 +920,45 @@ class RemoteControlAgent:
             except Exception:
                 pass
 
-    def _emit_progress(self, session: ClientSession, req_id: str, seq: int, stage: str, text: str, percent: int) -> None:
+    def _emit_progress(
+        self,
+        session: ClientSession,
+        req_id: str,
+        seq: int,
+        stage: str,
+        text: str,
+        percent: int,
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        payload: Dict[str, Any] = {
+            "req_id": req_id,
+            "client_id": session.client_id,
+            "seq": seq,
+            "stage": stage,
+            "text": text,
+            "percent": max(0, min(100, int(percent))),
+            "ts": int(time.time()),
+        }
+        if extra:
+            payload.update(extra)
         self._publish_json(
             session.topic_progress,
-            {
-                "req_id": req_id,
-                "client_id": session.client_id,
-                "seq": seq,
-                "stage": stage,
-                "text": text,
-                "percent": max(0, min(100, int(percent))),
-                "ts": int(time.time()),
-            },
+            payload,
             qos=1,
             retain=False,
         )
 
-    def _publish_resp(self, session: ClientSession, req_id: str, code: int, message: str, data: Dict[str, Any]) -> None:
+    def _publish_resp(
+        self,
+        session: ClientSession,
+        req_id: str,
+        code: int,
+        message: str,
+        data: Dict[str, Any],
+        topic_override: Optional[str] = None,
+    ) -> None:
         self._publish_json(
-            session.topic_resp,
+            topic_override or session.topic_resp,
             {
                 "req_id": req_id,
                 "client_id": session.client_id,
@@ -836,6 +978,9 @@ class RemoteControlAgent:
         file_meta: Dict[str, Any],
         progress_seq_start: int = 90,
         cancel_event: Optional[threading.Event] = None,
+        topic_override: Optional[str] = None,
+        emit_transfer_progress: bool = True,
+        source: str = "chat",
     ) -> None:
         if cancel_event is not None and cancel_event.is_set():
             raise TaskCancelledError("任务已被用户中止")
@@ -849,14 +994,16 @@ class RemoteControlAgent:
 
         chunks = slice_file_chunks(raw_bytes, CHUNK_RAW_BYTES)
         total = len(chunks)
+        target_topic = topic_override or session.topic_file
         for idx, b64_part in enumerate(chunks):
             if cancel_event is not None and cancel_event.is_set():
                 raise TaskCancelledError("任务已被用户中止")
             info = self._publish_json(
-                session.topic_file,
+                target_topic,
                 {
                     "req_id": req_id,
                     "client_id": session.client_id,
+                    "source": source,
                     "file_id": file_meta["file_id"],
                     "filename": file_meta["filename"],
                     "mime": file_meta["mime"],
@@ -874,15 +1021,16 @@ class RemoteControlAgent:
                 info.wait_for_publish(timeout=5.0)
             except Exception:
                 pass
-            pct = 90 + int(((idx + 1) / max(1, total)) * 9)
-            self._emit_progress(
-                session,
-                req_id,
-                progress_seq_start + idx,
-                "transfer",
-                f"正在回传 {file_meta['filename']} ({idx + 1}/{total})",
-                pct,
-            )
+            if emit_transfer_progress:
+                pct = 90 + int(((idx + 1) / max(1, total)) * 9)
+                self._emit_progress(
+                    session,
+                    req_id,
+                    progress_seq_start + idx,
+                    "transfer",
+                    f"正在回传 {file_meta['filename']} ({idx + 1}/{total})",
+                    pct,
+                )
             if total > 1:
                 time.sleep(0.02)
 
@@ -893,13 +1041,20 @@ class RemoteControlAgent:
             return
 
         LOGGER.info(
-            "已连接 Broker (%s:%s), 订阅多客户端指令主题: %s & %s",
+            "已连接 Broker (%s:%s), 订阅多客户端指令主题: %s, %s & 只读投屏主题: %s",
             self.cfg["broker_host"],
             self.cfg["broker_port"],
             self.topic_cmd_wildcard,
             self.topic_cmd_legacy,
+            self.topic_screen_req_wildcard,
         )
-        client.subscribe([(self.topic_cmd_wildcard, 1), (self.topic_cmd_legacy, 1)])
+        client.subscribe(
+            [
+                (self.topic_cmd_wildcard, 1),
+                (self.topic_cmd_legacy, 1),
+                (self.topic_screen_req_wildcard, 1),
+            ]
+        )
         self._publish_status("online", "connected")
 
     def _on_disconnect(self, _client: Any, _userdata: Any, *args: Any) -> None:
@@ -909,6 +1064,14 @@ class RemoteControlAgent:
         LOGGER.warning("与 Broker 断开连接 (%s)，将按指数退避自动重连...", args)
 
     def _on_message(self, _client: Any, _userdata: Any, msg: Any) -> None:
+        is_screen_req, target_cid, screen_id = parse_screen_req_topic(
+            msg.topic, self.cfg["topic_prefix"], self.device_id
+        )
+        if is_screen_req and target_cid and screen_id:
+            raw_screen = msg.payload.decode("utf-8", errors="replace")
+            self._handle_screen_request(target_cid, screen_id, raw_screen)
+            return
+
         valid_topic, topic_cid = parse_cmd_topic(msg.topic, self.cfg["topic_prefix"], self.device_id)
         if not valid_topic:
             LOGGER.warning("忽略非法指令主题: %s", msg.topic)
@@ -963,6 +1126,7 @@ class RemoteControlAgent:
                     "steer",
                     f"已插入补充/修正指令（{mode}）: {steer_text[:80]}",
                     35,
+                    extra={"steer_text": steer_text, "steer_mode": mode},
                 )
             self._publish_resp(
                 session,
@@ -981,6 +1145,115 @@ class RemoteControlAgent:
 
         cancel_event = session.register_cancel(req_id)
         self.executor.submit(self._execute_async, session, parsed, cancel_event)
+
+    def _handle_screen_request(self, target_cid: str, screen_id: str, raw_payload: str) -> None:
+        """处理只读大屏的定向查询（仅允许 history_list / history_fetch_file，响应仅发往该单屏）。"""
+        prefix = self.cfg["topic_prefix"]
+        resp_topic = f"{prefix}/{self.device_id}/screen_resp/{target_cid}/{screen_id}"
+        file_topic = f"{prefix}/{self.device_id}/screen_file/{target_cid}/{screen_id}"
+
+        session = self.sessions.get_or_create(target_cid)
+        guard = session.get_screen_replay_guard(screen_id)
+        code, message, parsed, req_id = verify_screen_request(
+            raw_payload=raw_payload,
+            app_secret=session.app_secret,
+            replay_guard=guard,
+            target_client_id=target_cid,
+            screen_id=screen_id,
+            max_skew_sec=self.cfg["max_skew_sec"],
+        )
+        if code != 0 or parsed is None:
+            LOGGER.warning(
+                "只读大屏请求被拒绝 target=%s screen=%s code=%s msg=%s req_id=%s",
+                target_cid,
+                screen_id,
+                code,
+                message,
+                req_id,
+            )
+            self._publish_resp(session, req_id, code, message, {}, topic_override=resp_topic)
+            return
+
+        self.executor.submit(self._execute_screen_async, session, parsed, resp_topic, file_topic)
+
+    def _execute_screen_async(
+        self,
+        session: ClientSession,
+        parsed: Dict[str, Any],
+        resp_topic: str,
+        file_topic: str,
+    ) -> None:
+        """在工作线程中执行只读大屏查询，结果和文件分片仅定向回传给请求该数据的单块大屏。"""
+        req_id = parsed["req_id"]
+        action = parsed["action"]
+        params = parsed["params"]
+        try:
+            if action == "history_list":
+                items = self.history.list_tasks(
+                    keyword=str(params.get("keyword", "")),
+                    limit=min(100, max(1, int(params.get("limit", 40)))),
+                    client_id=session.client_id,
+                    start_ts=int(params["start_ts"]) if params.get("start_ts") else None,
+                    end_ts=int(params["end_ts"]) if params.get("end_ts") else None,
+                )
+                self._publish_resp(
+                    session,
+                    req_id,
+                    0,
+                    "ok",
+                    {"items": items, "count": len(items), "source": "screen_history"},
+                    topic_override=resp_topic,
+                )
+                return
+            if action == "history_fetch_file":
+                file_id = str(params.get("file_id", "")).strip()
+                if not file_id:
+                    self._publish_resp(session, req_id, 400, "missing file_id", {}, topic_override=resp_topic)
+                    return
+                rec = self.history.get_file_record(file_id, client_id=session.client_id)
+                if not rec or not rec.get("file_path") or not Path(rec["file_path"]).exists():
+                    self._publish_resp(session, req_id, 404, f"file not found: {file_id}", {}, topic_override=resp_topic)
+                    return
+                file_meta = {
+                    "file_id": rec["file_id"],
+                    "filename": rec["filename"],
+                    "path": rec["file_path"],
+                    "mime": rec["mime"],
+                    "format": Path(rec["filename"]).suffix.lstrip("."),
+                    "size": rec["file_size"],
+                    "sha256": rec["sha256"],
+                }
+                self._send_file_chunks(
+                    session,
+                    req_id,
+                    file_meta,
+                    topic_override=file_topic,
+                    emit_transfer_progress=False,
+                    source="screen_fetch",
+                )
+                self._publish_resp(
+                    session,
+                    req_id,
+                    0,
+                    "ok",
+                    {
+                        "source": "screen_fetch",
+                        "file": {
+                            "file_id": file_meta["file_id"],
+                            "filename": file_meta["filename"],
+                            "format": file_meta["format"],
+                            "mime": file_meta["mime"],
+                            "size": file_meta["size"],
+                            "sha256": file_meta["sha256"],
+                        },
+                    },
+                    topic_override=resp_topic,
+                )
+                return
+            self._publish_resp(session, req_id, 403, f"read-only screen: action '{action}' forbidden", {}, topic_override=resp_topic)
+        except Exception as exc:
+            LOGGER.exception("只读大屏查询异常 client=%s screen=%s req_id=%s", session.client_id, parsed.get("screen_id"), req_id)
+            self._publish_resp(session, req_id, 500, f"screen handler error: {exc}", {}, topic_override=resp_topic)
 
     def _execute_async(
         self,
@@ -1070,6 +1343,20 @@ class RemoteControlAgent:
             self._emit_progress(session, req_id, seq_counter["n"], stage, text, percent)
 
         used_engine = session.mcp_bridge._resolve_llm_engine(engine_override=engine_override)
+        # 任务启动第一时间广播指令元信息，便于绑定该手机的 N 块只读大屏同步生成提问卡片
+        self._emit_progress(
+            session,
+            req_id,
+            0,
+            "start",
+            f"开始执行: {user_text[:80]}",
+            5,
+            extra={
+                "prompt": user_text,
+                "engine": used_engine,
+                "output_format": output_format,
+            },
+        )
         reply_text, report, steps = session.mcp_bridge.handle_chat(
             user_text,
             emit_progress=on_progress,
@@ -1113,6 +1400,8 @@ class RemoteControlAgent:
 
         on_progress("done", "全部处理完成", 100)
         resp_data: Dict[str, Any] = {
+            "source": "chat",
+            "prompt": user_text,
             "reply": reply_text,
             "steps": steps,
             "output_format": effective_format,
@@ -1163,13 +1452,21 @@ class RemoteControlAgent:
             "size": rec["file_size"],
             "sha256": rec["sha256"],
         }
-        self._send_file_chunks(session, req_id, file_meta, progress_seq_start=1, cancel_event=cancel_event)
+        self._send_file_chunks(
+            session,
+            req_id,
+            file_meta,
+            progress_seq_start=1,
+            cancel_event=cancel_event,
+            source="history_fetch",
+        )
         self._publish_resp(
             session,
             req_id,
             0,
             "ok",
             {
+                "source": "history_fetch",
                 "file": {
                     "file_id": file_meta["file_id"],
                     "filename": file_meta["filename"],

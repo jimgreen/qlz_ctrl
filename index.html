@@ -2493,6 +2493,14 @@
                 </svg>
                 <span data-i18n="btn.history">历史</span>
               </button>
+              <button id="btnBindScreen" class="action-menu-item" type="button" role="menuitem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                  <line x1="8" y1="21" x2="16" y2="21"></line>
+                  <line x1="12" y1="17" x2="12" y2="21"></line>
+                </svg>
+                <span data-i18n="btn.bindScreen">投屏绑定</span>
+              </button>
               <button id="btnToggleConn" class="action-menu-item is-primary" type="button" role="menuitem">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
@@ -2537,7 +2545,7 @@
         <span class="metric-label">Device</span>
         <span class="metric-val" id="valDevice">—</span>
       </div>
-      <div class="metric-item">
+      <div class="metric-item" id="metricClientItem" style="cursor:pointer;" data-i18n-title="tip.copyClientId" title="点击复制本机 Client ID">
         <span class="metric-label">Client</span>
         <span class="metric-val" id="valClient">—</span>
       </div>
@@ -2820,7 +2828,10 @@
         </div>
         <div class="field">
           <label for="cfgClient">Client ID</label>
-          <input id="cfgClient" class="ctrl-input mono" type="text" placeholder="mob-xxxxxx" />
+          <div class="row-gap">
+            <input id="cfgClient" class="ctrl-input mono" style="flex:1;" type="text" placeholder="mob-xxxxxxxx" />
+            <button id="btnGenClientId" class="btn" type="button" data-i18n="btn.newClientId">换新 ID</button>
+          </div>
         </div>
         <div class="grid-2">
           <div class="field">
@@ -2852,6 +2863,68 @@
           <button id="btnCancelCfg" class="btn" type="button" data-i18n="btn.cancel">取消</button>
           <button id="btnSaveCfg" class="btn btn-primary" type="button" data-i18n="btn.saveConnect">保存并连接</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 投屏绑定弹窗（生成 1 机 N 屏只读大屏链接与口令） -->
+  <div class="modal-mask" id="screenBindModal" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 data-i18n="modal.screenTitle">投屏绑定（只读大屏）</h3>
+        <button id="btnCloseScreenBind" class="btn btn-sm" type="button">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label data-i18n="screen.boundClient">当前绑定手机 Client ID</label>
+          <div class="row-gap">
+            <input id="scrBindClientId" class="ctrl-input mono" style="flex:1;" type="text" readonly />
+            <button id="btnCopyBindClient" class="btn" type="button" data-i18n="btn.copy">复制</button>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="scrBindName" data-i18n="screen.name">屏幕名称</label>
+            <input id="scrBindName" class="ctrl-input" type="text" data-i18n-placeholder="ph.screenName" placeholder="如：调度主屏" />
+          </div>
+          <div class="field">
+            <label for="scrBindSlot" data-i18n="screen.slot">屏位槽位</label>
+            <select id="scrBindSlot" class="ctrl-select">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="scrBindView" data-i18n="screen.defaultView">默认视图</label>
+          <select id="scrBindView" class="ctrl-select">
+            <option value="split" data-i18n="screen.viewSplit">分屏（日志 + 结果）</option>
+            <option value="result" data-i18n="screen.viewResult">仅结果大屏</option>
+            <option value="log" data-i18n="screen.viewLog">仅过程日志</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="scrBindUrl" data-i18n="screen.directUrl">大屏直达链接</label>
+          <div class="row-gap">
+            <input id="scrBindUrl" class="ctrl-input mono" style="flex:1;" type="text" readonly />
+            <button id="btnCopyScreenUrl" class="btn btn-primary" type="button" data-i18n="btn.copy">复制</button>
+            <button id="btnOpenScreenUrl" class="btn" type="button" data-i18n="btn.open">新窗口</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="scrBindToken" data-i18n="screen.token">只读投屏口令 (Base64)</label>
+          <div class="row-gap">
+            <input id="scrBindToken" class="ctrl-input mono" style="flex:1;" type="text" readonly />
+            <button id="btnCopyScreenToken" class="btn" type="button" data-i18n="btn.copy">复制</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button id="btnDoneScreenBind" class="btn" type="button" data-i18n="btn.cancel">关闭</button>
       </div>
     </div>
   </div>
@@ -2914,6 +2987,21 @@
         "tab.log": "日志",
         "tab.result": "结果",
         "btn.history": "历史",
+        "btn.bindScreen": "投屏绑定",
+        "btn.newClientId": "换新 ID",
+        "tip.copyClientId": "点击复制本机 Client ID",
+        "modal.screenTitle": "投屏绑定（只读大屏）",
+        "screen.boundClient": "当前绑定手机 Client ID",
+        "screen.name": "屏幕名称",
+        "ph.screenName": "如：调度主屏",
+        "screen.slot": "屏位槽位",
+        "screen.defaultView": "默认视图",
+        "screen.viewSplit": "分屏（日志 + 结果）",
+        "screen.viewResult": "仅结果大屏",
+        "screen.viewLog": "仅过程日志",
+        "screen.directUrl": "大屏直达链接",
+        "screen.token": "只读投屏口令 (Base64)",
+        "confirm.clientConflict": "检测到另一部设备正在使用相同的 Client ID ({cid})，可能发生串台。\n是否立即为本机生成新的独立 Client ID 并重新连接？",
         "btn.fullscreen": "全屏",
         "btn.exitFullscreen": "退出全屏",
         "btn.resultFullscreen": "结果全屏",
@@ -3060,6 +3148,21 @@
         "tab.log": "Logs",
         "tab.result": "Result",
         "btn.history": "History",
+        "btn.bindScreen": "Bind Screen",
+        "btn.newClientId": "New ID",
+        "tip.copyClientId": "Click to copy Client ID",
+        "modal.screenTitle": "Bind Read-Only Screen",
+        "screen.boundClient": "Bound Mobile Client ID",
+        "screen.name": "Screen Name",
+        "ph.screenName": "e.g. Wall Screen 1",
+        "screen.slot": "Slot",
+        "screen.defaultView": "Default View",
+        "screen.viewSplit": "Split (Logs + Result)",
+        "screen.viewResult": "Result Only",
+        "screen.viewLog": "Logs Only",
+        "screen.directUrl": "Direct Screen URL",
+        "screen.token": "Read-Only Token (Base64)",
+        "confirm.clientConflict": "Another device is online with the same Client ID ({cid}).\nGenerate a new unique Client ID for this device and reconnect?",
         "btn.fullscreen": "Fullscreen",
         "btn.exitFullscreen": "Exit Fullscreen",
         "btn.resultFullscreen": "Fullscreen Result",
@@ -3206,6 +3309,21 @@
         "tab.log": "Журнал",
         "tab.result": "Результат",
         "btn.history": "История",
+        "btn.bindScreen": "Экран (только чтение)",
+        "btn.newClientId": "Новый ID",
+        "tip.copyClientId": "Копировать Client ID",
+        "modal.screenTitle": "Привязка экрана",
+        "screen.boundClient": "Привязанный Client ID",
+        "screen.name": "Имя экрана",
+        "ph.screenName": "Напр.: Экран 1",
+        "screen.slot": "Слот",
+        "screen.defaultView": "Вид по умолчанию",
+        "screen.viewSplit": "Раздельно (Журнал + Отчёт)",
+        "screen.viewResult": "Только отчёт",
+        "screen.viewLog": "Только журнал",
+        "screen.directUrl": "Прямая ссылка",
+        "screen.token": "Токен экрана (Base64)",
+        "confirm.clientConflict": "Другое устройство уже использует Client ID ({cid}).\nСоздать новый уникальный Client ID и переподключиться?",
         "btn.fullscreen": "Полный экран",
         "btn.exitFullscreen": "Выйти из полного экрана",
         "btn.resultFullscreen": "Отчёт на весь экран",
@@ -3318,6 +3436,7 @@
     };
 
     const STORAGE_KEY_CFG = "rc_proto_cfg_v1";
+    const STORAGE_KEY_INSTANCE = "rc_proto_instance_id_v1";
     const STORAGE_KEY_LANG = "rc_proto_lang_v1";
     const STORAGE_KEY_THEME = "rc_proto_theme_v1";
     const STORAGE_KEY_FMT = "rc_proto_fmt_v1";
@@ -3654,8 +3773,28 @@
       manualDisconnect: false
     };
 
+    function randomHex(byteLen = 4) {
+      if (window.crypto && window.crypto.getRandomValues) {
+        const arr = new Uint8Array(byteLen);
+        window.crypto.getRandomValues(arr);
+        return Array.from(arr).map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+      let out = "";
+      while (out.length < byteLen * 2) out += Math.random().toString(16).slice(2);
+      return out.slice(0, byteLen * 2);
+    }
+
     function genDefaultClientId() {
-      return "mob-" + Math.random().toString(16).slice(2, 8);
+      return "mob-" + randomHex(4);
+    }
+
+    function getLocalInstanceId() {
+      let id = localStorage.getItem(STORAGE_KEY_INSTANCE);
+      if (!id) {
+        id = "inst-" + randomHex(6);
+        localStorage.setItem(STORAGE_KEY_INSTANCE, id);
+      }
+      return id;
     }
 
     function normalizeClientId(raw) {
@@ -3708,7 +3847,8 @@
         cmd: `${p}/${d}/cmd/${c}`,
         resp: `${p}/${d}/resp/${c}`,
         progress: `${p}/${d}/progress/${c}`,
-        file: `${p}/${d}/file/${c}`
+        file: `${p}/${d}/file/${c}`,
+        presence: `${p}/${d}/presence/${c}`
       };
     }
 
@@ -4703,7 +4843,9 @@
       updateConnButton();
 
       const tp = topics();
-      const clientId = `web_${state.cfg.deviceId}_${state.cfg.clientId}_${Math.random().toString(16).slice(2, 6)}`.slice(0, 60);
+      const myInstanceId = getLocalInstanceId();
+      const clientId = `web_${state.cfg.deviceId}_${state.cfg.clientId}_${myInstanceId.slice(-6)}`.slice(0, 60);
+      let conflictPrompted = false;
 
       const client = window.mqtt.connect(state.cfg.url, {
         clientId,
@@ -4712,7 +4854,13 @@
         keepalive: 30,
         reconnectPeriod: 2000,
         connectTimeout: 10000,
-        clean: true
+        clean: true,
+        will: {
+          topic: tp.presence,
+          payload: JSON.stringify({ state: "offline", instance_id: myInstanceId, ts: Math.floor(Date.now() / 1000) }),
+          qos: 1,
+          retain: true
+        }
       });
       state.client = client;
 
@@ -4720,7 +4868,17 @@
         state.brokerState = "connected";
         renderStatusStrip();
         updateConnButton();
-        client.subscribe([tp.status, tp.resp, tp.progress, tp.file], { qos: 1 });
+        client.subscribe([tp.status, tp.resp, tp.progress, tp.file, tp.presence], { qos: 1 });
+        // 延迟 450ms 上报本机在线租约，先接收 Broker 保留的上一台在线设备状态以检测同 Client ID 冲突
+        setTimeout(() => {
+          if (state.client === client && state.brokerState === "connected") {
+            client.publish(
+              tp.presence,
+              JSON.stringify({ state: "online", instance_id: myInstanceId, ts: Math.floor(Date.now() / 1000) }),
+              { qos: 1, retain: true }
+            );
+          }
+        }, 450);
       });
 
       client.on("reconnect", () => {
@@ -4746,6 +4904,27 @@
         let parsed = null;
         try { parsed = JSON.parse(text); } catch { return; }
 
+        if (topic === tp.presence) {
+          if (
+            !conflictPrompted &&
+            parsed.state === "online" &&
+            parsed.instance_id &&
+            parsed.instance_id !== myInstanceId
+          ) {
+            conflictPrompted = true;
+            const dupCid = state.cfg.clientId;
+            openConfirm(
+              t("confirm.clientConflict").replace("{cid}", dupCid),
+              () => {
+                state.cfg.clientId = genDefaultClientId();
+                localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(state.cfg));
+                renderStatusStrip();
+                connectBroker();
+              }
+            );
+          }
+          return;
+        }
         if (topic === tp.status) {
           state.pcState = parsed.state === "online" ? "online" : "offline";
           state.pcHost = parsed.hostname || "";
@@ -4784,7 +4963,16 @@
       if (state.client) {
         const old = state.client;
         state.client = null;
-        try { old.end(true); } catch {}
+        try {
+          if (old.connected) {
+            old.publish(
+              topics().presence,
+              JSON.stringify({ state: "offline", instance_id: getLocalInstanceId(), ts: Math.floor(Date.now() / 1000) }),
+              { qos: 1, retain: true }
+            );
+          }
+          old.end(true);
+        } catch {}
       }
       state.brokerState = "idle";
       state.pcState = "unknown";
@@ -5309,6 +5497,11 @@
 
       const text = String(pkt.text || "");
       const stage = String(pkt.stage || "");
+      if (stage === "start") {
+        msg.deliveryState = "acked";
+        patchMessageRow(msg, false);
+        return;
+      }
       const pct = pkt.percent ?? 0;
       const dedupKey = pkt.seq !== undefined && pkt.seq !== null
         ? `seq:${pkt.seq}|${stage}|${pct}|${text}`
@@ -6732,6 +6925,90 @@
       setActionMenuOpen(false);
       openConfigModal();
     });
+
+    async function refreshScreenBindPreview() {
+      const cid = state.cfg.clientId || "";
+      const cidEl = document.getElementById("scrBindClientId");
+      if (cidEl) cidEl.value = cid;
+      if (!isCfgValid(state.cfg)) {
+        document.getElementById("scrBindUrl").value = "";
+        document.getElementById("scrBindToken").value = "";
+        return;
+      }
+      // 从主 APP_SECRET 派生该手机专属的只读投屏密钥（绝不向大屏暴露主密钥）
+      const readSecret = await hmacSha256Hex(state.cfg.secret, `screen:${cid}`);
+      const payload = {
+        v: 1,
+        url: state.cfg.url,
+        prefix: state.cfg.prefix || "ctrl",
+        deviceId: state.cfg.deviceId || "pc01",
+        targetClientId: cid,
+        username: state.cfg.username,
+        password: state.cfg.password,
+        readSecret,
+        label: (document.getElementById("scrBindName")?.value || "").trim(),
+        slot: document.getElementById("scrBindSlot")?.value || "1",
+        view: document.getElementById("scrBindView")?.value || "split"
+      };
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      let bin = "";
+      bytes.forEach((b) => { bin += String.fromCharCode(b); });
+      const token = btoa(bin);
+      document.getElementById("scrBindToken").value = token;
+
+      const baseUrl = window.location.href.split("#")[0].split("?")[0];
+      const screenUrl = /\/[^/]*\.html?$/i.test(baseUrl)
+        ? baseUrl.replace(/\/[^/]*\.html?$/i, "/screen.html")
+        : (baseUrl.replace(/\/?$/, "/") + "screen.html");
+      document.getElementById("scrBindUrl").value = `${screenUrl}#bind=${encodeURIComponent(token)}`;
+    }
+
+    document.getElementById("btnBindScreen").addEventListener("click", async () => {
+      setActionMenuOpen(false);
+      if (!isCfgValid(state.cfg)) {
+        openConfigModal();
+        showToast(t("err.cfgIncomplete"), 3500, "warn");
+        return;
+      }
+      document.getElementById("screenBindModal").classList.add("open");
+      await refreshScreenBindPreview();
+    });
+    document.getElementById("btnCloseScreenBind").addEventListener("click", () => {
+      document.getElementById("screenBindModal").classList.remove("open");
+    });
+    document.getElementById("btnDoneScreenBind").addEventListener("click", () => {
+      document.getElementById("screenBindModal").classList.remove("open");
+    });
+    ["scrBindName", "scrBindSlot", "scrBindView"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("input", refreshScreenBindPreview);
+      el.addEventListener("change", refreshScreenBindPreview);
+    });
+    document.getElementById("btnCopyBindClient").addEventListener("click", (e) => {
+      copyTextWithFeedback(document.getElementById("scrBindClientId").value, e.currentTarget);
+    });
+    document.getElementById("btnCopyScreenUrl").addEventListener("click", (e) => {
+      copyTextWithFeedback(document.getElementById("scrBindUrl").value, e.currentTarget);
+    });
+    document.getElementById("btnCopyScreenToken").addEventListener("click", (e) => {
+      copyTextWithFeedback(document.getElementById("scrBindToken").value, e.currentTarget);
+    });
+    document.getElementById("btnOpenScreenUrl").addEventListener("click", () => {
+      const u = document.getElementById("scrBindUrl").value;
+      if (u) window.open(u, "_blank");
+    });
+    document.getElementById("metricClientItem").addEventListener("click", () => {
+      const cid = state.cfg.clientId || "";
+      if (cid) {
+        copyTextWithFeedback(cid).then((ok) => {
+          if (ok) showToast(`${cid} · ${t("btn.copied")}`, 1800, "ok");
+        });
+      }
+    });
+    document.getElementById("btnGenClientId").addEventListener("click", () => {
+      document.getElementById("cfgClient").value = genDefaultClientId();
+    });
     document.getElementById("btnCloseCfg").addEventListener("click", () => document.getElementById("cfgModal").classList.remove("open"));
     document.getElementById("btnCancelCfg").addEventListener("click", () => document.getElementById("cfgModal").classList.remove("open"));
 
@@ -6954,7 +7231,7 @@
     });
 
     // 模态弹窗统一支持点遮罩背景与按 Esc 关闭
-    ["historyModal", "cfgModal", "confirmModal"].forEach((id) => {
+    ["historyModal", "cfgModal", "screenBindModal", "confirmModal"].forEach((id) => {
       const mask = document.getElementById(id);
       if (!mask) return;
       mask.addEventListener("click", (e) => {
@@ -6967,6 +7244,8 @@
       if (e.key !== "Escape") return;
       if (document.getElementById("confirmModal").classList.contains("open")) {
         closeConfirmModal();
+      } else if (document.getElementById("screenBindModal").classList.contains("open")) {
+        document.getElementById("screenBindModal").classList.remove("open");
       } else if (document.getElementById("cfgModal").classList.contains("open")) {
         document.getElementById("cfgModal").classList.remove("open");
       } else if (document.getElementById("historyModal").classList.contains("open")) {
