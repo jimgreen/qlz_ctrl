@@ -434,6 +434,8 @@ class AntigravitySessionRunner:
         self._thread: Optional[threading.Thread] = None
         self._agent: Any = None
         self._active_cid: str = ""
+        self._active_resp: Any = None
+        self._aborted_by_user: bool = False
         self._turn_tool_calls: int = 0
         self._soft_tool_budget: int = max(2, int(self.bridge.llm_cfg.get("soft_tool_budget", 4)))
 
@@ -672,6 +674,8 @@ class AntigravitySessionRunner:
         system_prompt: str,
         report_step: ProgressCallback,
     ) -> Tuple[str, List[List[str]], str]:
+        from google.antigravity.types import Text, ToolCall
+
         agent = await self._ensure_agent_async(system_prompt, report_step)
         before_html = self._snapshot_html_files()
         self._turn_tool_calls = 0
@@ -680,15 +684,16 @@ class AntigravitySessionRunner:
         report_step("thinking", f"Google Antigravity 思考与编排中（{model}）...", 25)
 
         tool_trace_rows: List[List[str]] = []
+        text_parts: List[str] = []
         resp = await agent.chat(user_text)
-
-        async def _watch_tools() -> None:
-            idx = 0
-            try:
-                async for tc in resp.tool_calls:
+        self._active_resp = resp
+        idx = 0
+        try:
+            async for chunk in resp.chunks:
+                if isinstance(chunk, ToolCall):
                     idx += 1
-                    tname = str(getattr(tc, "name", "") or "tool")
-                    targs = getattr(tc, "args", None) or getattr(tc, "arguments", None) or {}
+                    tname = str(getattr(chunk, "name", "") or "tool")
+                    targs = getattr(chunk, "args", None) or getattr(chunk, "arguments", None) or {}
                     label = tname
                     if tname == "hub_call_tool" and isinstance(targs, dict) and targs.get("service"):
                         tn = targs.get("target_tool") or targs.get("tool_name")
@@ -702,27 +707,14 @@ class AntigravitySessionRunner:
                         "已调用",
                         _truncate_json(targs, 160).replace("\n", " "),
                     ])
-            except Exception:
-                pass
-
-        watcher = asyncio.create_task(_watch_tools())
-        try:
-            raw_reply = (await resp.text() or "").strip()
-        except asyncio.CancelledError:
-            watcher.cancel()
-            try:
-                await watcher
-            except Exception:
-                pass
-            raise
+                elif isinstance(chunk, Text):
+                    if chunk.text:
+                        text_parts.append(chunk.text)
         finally:
-            if not watcher.done():
-                watcher.cancel()
-            try:
-                await watcher
-            except Exception:
-                pass
+            if self._active_resp is resp:
+                self._active_resp = None
 
+        raw_reply = "".join(text_parts).strip()
         workspace_html = self._find_updated_html(before_html)
         return raw_reply, tool_trace_rows, workspace_html
 
@@ -730,6 +722,15 @@ class AntigravitySessionRunner:
         """线程安全地立即中止当前正在运行的 Antigravity 协程。"""
         with self._fut_lock:
             fut = self._active_fut
+            loop = self._loop
+            resp = self._active_resp
+            if fut is not None and not fut.done():
+                self._aborted_by_user = True
+        if resp is not None and loop is not None and loop.is_running():
+            try:
+                asyncio.run_coroutine_threadsafe(resp.cancel(), loop)
+            except Exception:
+                pass
         if fut is not None and not fut.done():
             return bool(fut.cancel())
         return False
@@ -745,6 +746,7 @@ class AntigravitySessionRunner:
         _check_cancelled(cancel_event)
         with self._op_lock:
             _check_cancelled(cancel_event)
+            self._aborted_by_user = False
             loop = self._ensure_loop()
             fut = asyncio.run_coroutine_threadsafe(
                 self._chat_async(user_text, system_prompt, report_step),
@@ -754,15 +756,18 @@ class AntigravitySessionRunner:
                 self._active_fut = fut
             try:
                 if cancel_event is not None and cancel_event.is_set():
+                    self._aborted_by_user = True
                     fut.cancel()
                     raise TaskCancelledError("任务已被用户中止")
                 return fut.result(timeout=max(30.0, timeout_sec))
-            except (FutureCancelledError, asyncio.CancelledError):
+            except (FutureCancelledError, asyncio.CancelledError) as exc:
                 try:
                     asyncio.run_coroutine_threadsafe(self._close_agent_async(), loop).result(timeout=5.0)
                 except Exception:
                     pass
-                raise TaskCancelledError("任务已被用户中止")
+                if self._aborted_by_user or (cancel_event is not None and cancel_event.is_set()):
+                    raise TaskCancelledError("任务已被用户中止") from exc
+                raise RuntimeError("Antigravity 会话流意外中断，请重试") from exc
             except Exception:
                 if cancel_event is not None and cancel_event.is_set():
                     try:
