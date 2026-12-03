@@ -956,6 +956,42 @@ class TestRemoteControlProto(unittest.TestCase):
             runner.reset_session()
             self.assertEqual(runner._read_epoch(), 2)
 
+            # 模拟历史残留会话导致 session.run 抛出 already exists，验证自动递增 epoch 自愈成功
+            attempts = []
+
+            class _ConflictSession:
+                def __init__(self, sid: str) -> None:
+                    self.sid = sid
+
+                def run(self, text, on_notification=None, time_zone=None):
+                    attempts.append(self.sid)
+                    if len(attempts) == 1:
+                        raise RuntimeError(f'session "{self.sid}" already exists')
+                    return SimpleNamespace(final_response="自愈成功", finish_reason="completed", events=[])
+
+            class _ConflictHarness:
+                def __init__(self, cfg) -> None:
+                    self.cfg = cfg
+
+                def start(self) -> None:
+                    return None
+
+                def resume_session(self, sid: str):
+                    raise RuntimeError("corrupted session")
+
+                def start_session(self, sid: str):
+                    return _ConflictSession(sid)
+
+                def close(self) -> None:
+                    return None
+
+            with patch("deepseek_harness.DeepSeekHarness", _ConflictHarness):
+                healed_reply, _, _ = runner.chat("重试提问", "秦岭测试系统指令", lambda *_a: None)
+            self.assertEqual(healed_reply, "自愈成功")
+            self.assertEqual(len(attempts), 2)
+            self.assertNotEqual(attempts[0], attempts[1])
+            self.assertEqual(runner._read_epoch(), 3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

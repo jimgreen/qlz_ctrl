@@ -1052,23 +1052,14 @@ class DeepSeekHarnessSessionRunner:
         harness = DeepSeekHarness(cfg)
         harness.start()
 
-        # 优先恢复已有持久化会话，失败则开启新会话（坏会话自动自愈）
+        # 始终优先尝试通过 RPC 恢复已有持久化会话；不存在时再走新会话创建
         session_obj = None
-        persisted_dir = self.dsh_home / "sessions"
-        has_saved = persisted_dir.exists() and any(sid in p.name for p in persisted_dir.glob("*"))
-        if has_saved:
-            try:
-                session_obj = harness.resume_session(sid)
-            except Exception:
-                session_obj = None
+        try:
+            session_obj = harness.resume_session(sid)
+        except Exception:
+            session_obj = None
         if session_obj is None:
-            try:
-                session_obj = harness.start_session(sid)
-            except Exception:
-                self._bump_epoch()
-                sid = self._session_id()
-                report_step("starting", "历史 DeepSeek 会话恢复异常，正在自动切换全新会话自愈...", 16)
-                session_obj = harness.start_session(sid)
+            session_obj = harness.start_session(sid)
 
         with self._harness_lock:
             self._harness = harness
@@ -1205,11 +1196,31 @@ class DeepSeekHarnessSessionRunner:
                     tool_trace_rows.append([str(call_idx["n"]), label, "已调用", preview])
 
             try:
-                result = session.run(
-                    user_text,
-                    on_notification=_on_notification,
-                    time_zone="Asia/Shanghai",
-                )
+                try:
+                    result = session.run(
+                        user_text,
+                        on_notification=_on_notification,
+                        time_zone="Asia/Shanghai",
+                    )
+                except Exception as run_exc:
+                    # 若磁盘遗留损坏/锁死的同名会话导致 already exists，自动递增 epoch 开启全新会话自愈重试
+                    if (
+                        "already exists" in str(run_exc).lower()
+                        and not self._aborted_by_user
+                        and not self._timed_out
+                        and (cancel_event is None or not cancel_event.is_set())
+                    ):
+                        self._bump_epoch()
+                        self._force_close_harness()
+                        report_step("starting", "检测到残留会话冲突，正在自动切换全新 DeepSeek 会话自愈...", 20)
+                        session = self._ensure_session(system_prompt, report_step)
+                        result = session.run(
+                            user_text,
+                            on_notification=_on_notification,
+                            time_zone="Asia/Shanghai",
+                        )
+                    else:
+                        raise
             except Exception as exc:
                 if self._aborted_by_user or (cancel_event is not None and cancel_event.is_set()):
                     raise TaskCancelledError("任务已被用户中止") from exc
