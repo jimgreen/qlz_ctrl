@@ -947,7 +947,7 @@
       gap: 5px;
     }
     .sb-search-input {
-      flex: 1;
+      width: 100%;
       min-width: 0;
       height: 26px;
       padding: 0 7px;
@@ -961,12 +961,12 @@
       border-color: var(--accent);
       box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.16);
     }
-    .sb-time-select {
-      height: 26px;
+    .sb-filter-select {
+      flex: 1;
+      min-width: 0;
+      height: 24px;
       padding: 0 5px;
       font-size: 11.5px;
-      max-width: 86px;
-      flex-shrink: 0;
     }
     .sb-date-range {
       display: none;
@@ -2314,15 +2314,22 @@
           </div>
         </div>
         <div class="sb-search-bar">
+          <input id="sbSearchInput" class="sb-search-input" type="search" data-i18n-placeholder="sidebar.search" placeholder="关键词筛选..." />
           <div class="sb-filter-row">
-            <input id="sbSearchInput" class="sb-search-input" type="search" data-i18n-placeholder="sidebar.search" placeholder="关键词筛选..." />
-            <select id="sbTimeFilter" class="ctrl-select sb-time-select" data-i18n-title="filter.timeTitle" title="按时间过滤" aria-label="Time filter">
-              <option value="all" data-i18n="filter.all">全部</option>
+            <select id="sbTimeFilter" class="ctrl-select sb-filter-select" data-i18n-title="filter.timeTitle" title="按时间过滤" aria-label="Time filter">
+              <option value="all" data-i18n="filter.all">全部时间</option>
               <option value="today" data-i18n="filter.today">今天</option>
               <option value="24h" data-i18n="filter.24h">近24h</option>
               <option value="7d" data-i18n="filter.7d">近7天</option>
               <option value="30d" data-i18n="filter.30d">近30天</option>
               <option value="custom" data-i18n="filter.custom">自定义</option>
+            </select>
+            <select id="sbStatusFilter" class="ctrl-select sb-filter-select" data-i18n-title="filter.statusTitle" title="按状态过滤" aria-label="Status filter">
+              <option value="all" data-i18n="filter.statusAll">全部状态</option>
+              <option value="done" data-i18n="prog.done">已完成</option>
+              <option value="working" data-i18n="prog.working">处理中</option>
+              <option value="error" data-i18n="prog.failed">失败</option>
+              <option value="cancelled" data-i18n="prog.cancelled">已中止</option>
             </select>
           </div>
           <div class="sb-date-range" id="sbDateRange">
@@ -2491,6 +2498,13 @@
             <option value="7d" data-i18n="filter.7d">近7天</option>
             <option value="30d" data-i18n="filter.30d">近30天</option>
           </select>
+          <select id="histStatusFilter" class="ctrl-select" data-i18n-title="filter.statusTitle" title="按状态过滤">
+            <option value="all" data-i18n="filter.statusAll">全部状态</option>
+            <option value="done" data-i18n="prog.done">已完成</option>
+            <option value="working" data-i18n="prog.working">处理中</option>
+            <option value="error" data-i18n="prog.failed">失败</option>
+            <option value="cancelled" data-i18n="prog.cancelled">已中止</option>
+          </select>
           <select id="histScope" class="ctrl-select">
             <option value="local" data-i18n="hist.local">本地记录</option>
             <option value="local_files" data-i18n="hist.localFiles">仅含附件</option>
@@ -2609,6 +2623,8 @@
         "sidebar.empty": "暂无历史问答",
         "sidebar.deleteItem": "删除该条历史",
         "filter.timeTitle": "按时间过滤",
+        "filter.statusTitle": "按状态过滤",
+        "filter.statusAll": "全部状态",
         "filter.all": "全部时间",
         "filter.today": "今天",
         "filter.24h": "近24h",
@@ -2743,6 +2759,8 @@
         "sidebar.empty": "No history yet",
         "sidebar.deleteItem": "Delete this entry",
         "filter.timeTitle": "Filter by time",
+        "filter.statusTitle": "Filter by status",
+        "filter.statusAll": "All status",
         "filter.all": "All time",
         "filter.today": "Today",
         "filter.24h": "Last 24h",
@@ -2877,6 +2895,8 @@
         "sidebar.empty": "История пуста",
         "sidebar.deleteItem": "Удалить запись",
         "filter.timeTitle": "Фильтр по времени",
+        "filter.statusTitle": "Фильтр по статусу",
+        "filter.statusAll": "Все статусы",
         "filter.all": "Всё время",
         "filter.today": "Сегодня",
         "filter.24h": "24 ч",
@@ -5250,8 +5270,30 @@
       return tsMs >= bounds.startMs && tsMs <= bounds.endMs;
     }
 
+    function normalizeTaskStatus(rawStatus) {
+      const s = String(rawStatus || "done").toLowerCase();
+      if (s === "ok" || s === "completed") return "done";
+      if (s === "working" || s === "running") return "working";
+      if (s === "cancelled" || s === "canceled") return "cancelled";
+      if (s === "error" || s === "failed") return "error";
+      return s;
+    }
+
+    function matchStatusFilter(rawStatus, filterVal) {
+      if (!filterVal || filterVal === "all") return true;
+      return normalizeTaskStatus(rawStatus) === filterVal;
+    }
+
+    function isItemWorking(item) {
+      if (!item) return false;
+      if (item.status === "working") return true;
+      if (item.msg && item.msg.status === "working") return true;
+      return false;
+    }
+
     async function deleteHistoryItems(itemsList) {
-      const targets = (Array.isArray(itemsList) ? itemsList : [itemsList]).filter(Boolean);
+      // 硬性保护：当前正在执行的指令不允许被删除
+      const targets = (Array.isArray(itemsList) ? itemsList : [itemsList]).filter((it) => it && !isItemWorking(it));
       if (targets.length === 0) return;
 
       const msgIdsToDelete = new Set();
@@ -5348,7 +5390,7 @@
     }
 
     function confirmDeleteHistoryItem(item) {
-      if (!item) return;
+      if (!item || isItemWorking(item)) return;
       const brief = (item.prompt || "—").slice(0, 42);
       openConfirm(`${t("confirm.deleteOne")}\n「${brief}」`, () => {
         deleteHistoryItem(item);
@@ -5356,8 +5398,23 @@
     }
 
     async function clearAllHistory(syncRemote = true) {
+      // 保留当前正在执行的指令及其紧邻配对的用户提问气泡，仅清空其余历史记录
+      const keepIds = new Set();
+      state.messages.forEach((m, idx) => {
+        if (m.role === "pc" && m.status === "working") {
+          keepIds.add(m.id);
+          if (idx > 0 && state.messages[idx - 1].role === "user") {
+            keepIds.add(state.messages[idx - 1].id);
+          }
+        }
+      });
+
+      const keptMsgs = state.messages.filter((m) => keepIds.has(m.id));
       await localDb.clearAll();
-      state.messages = [];
+      for (const m of keptMsgs) {
+        await localDb.putMsg(m);
+      }
+      state.messages = keptMsgs;
       state.remoteHistory = [];
       state.currentResult = null;
       state.activeSidebarKey = "";
@@ -5377,6 +5434,7 @@
       const kw = document.getElementById("histKeyword").value.trim().toLowerCase();
       const scope = document.getElementById("histScope").value;
       const timeMode = document.getElementById("histTimeFilter")?.value || "all";
+      const statusMode = document.getElementById("histStatusFilter")?.value || "all";
       const bounds = getTimeFilterBounds(timeMode);
       const tbody = document.getElementById("histTbody");
       tbody.innerHTML = "";
@@ -5385,11 +5443,13 @@
       if (scope === "remote") {
         rows = state.remoteHistory
           .filter((r) => matchTimeBounds(parseItemTsMs(Number(r.created_ts || 0) * 1000, r.created_at), bounds))
+          .filter((r) => matchStatusFilter(r.status || "ok", statusMode))
           .filter((r) => !kw || JSON.stringify(r).toLowerCase().includes(kw))
           .map((r) => {
             const ps = splitPromptSteers(r.user_text || "—", null);
             return {
               key: r.req_id || "",
+              status: normalizeTaskStatus(r.status || "ok"),
               time: r.created_at || "—",
               prompt: ps.main,
               steers: ps.steers,
@@ -5404,6 +5464,7 @@
           .filter((m) => m.role === "pc")
           .filter((m) => scope !== "local_files" || Boolean(m.file))
           .filter((m) => matchTimeBounds(parseItemTsMs(m.createdAt, ""), bounds))
+          .filter((m) => matchStatusFilter(m.status || "done", statusMode))
           .filter((m) => !kw || `${m.promptText || ""} ${normalizeSteerEntries(m.steers).map((s) => s.text).join(" ")} ${m.text || ""} ${(m.file && m.file.filename) || ""}`.toLowerCase().includes(kw))
           .slice()
           .reverse()
@@ -5411,6 +5472,7 @@
             const ps = splitPromptSteers(m.promptText || "—", m.steers);
             return {
               key: m.reqId || m.id,
+              status: normalizeTaskStatus(m.status || "done"),
               time: formatDateTime(m.createdAt),
               prompt: ps.main,
               steers: ps.steers,
@@ -5480,14 +5542,16 @@
         } else {
           cell.textContent = "—";
         }
-        const bDel = document.createElement("button");
-        bDel.type = "button";
-        bDel.className = "btn btn-sm btn-danger";
-        bDel.style.marginLeft = "4px";
-        bDel.title = t("sidebar.deleteItem");
-        bDel.textContent = "×";
-        bDel.addEventListener("click", () => confirmDeleteHistoryItem(item));
-        cell.appendChild(bDel);
+        if (!isItemWorking(item)) {
+          const bDel = document.createElement("button");
+          bDel.type = "button";
+          bDel.className = "btn btn-sm btn-danger";
+          bDel.style.marginLeft = "4px";
+          bDel.title = t("sidebar.deleteItem");
+          bDel.textContent = "×";
+          bDel.addEventListener("click", () => confirmDeleteHistoryItem(item));
+          cell.appendChild(bDel);
+        }
         tbody.appendChild(tr);
       }
     }
@@ -5588,6 +5652,7 @@
     function collectSidebarItems() {
       const kw = (document.getElementById("sbSearchInput")?.value || "").trim().toLowerCase();
       const timeMode = document.getElementById("sbTimeFilter")?.value || "all";
+      const statusMode = document.getElementById("sbStatusFilter")?.value || "all";
       const fromStr = document.getElementById("sbDateFrom")?.value || "";
       const toStr = document.getElementById("sbDateTo")?.value || "";
       const bounds = getTimeFilterBounds(timeMode, fromStr, toStr);
@@ -5645,6 +5710,7 @@
 
       const filtered = allItems.filter((it) => {
         if (!matchTimeBounds(it.tsMs, bounds)) return false;
+        if (!matchStatusFilter(it.status, statusMode)) return false;
         if (!kw) return true;
         return `${it.prompt} ${(it.steers || []).join(" ")} ${it.brief} ${(it.file && it.file.filename) || ""}`.toLowerCase().includes(kw);
       });
@@ -5704,13 +5770,14 @@
       const lblFiltered = document.getElementById("ctxDeleteFilteredLabel");
       if (!menu) return;
       ctxTargetItem = item;
-      if (btnOne) btnOne.style.display = item ? "flex" : "none";
+      if (btnOne) btnOne.style.display = (item && !isItemWorking(item)) ? "flex" : "none";
       if (btnFiltered) {
         const { items, total } = collectSidebarItems();
-        const isFilteredSubset = items.length > 0 && items.length < total;
+        const deletable = items.filter((it) => !isItemWorking(it));
+        const isFilteredSubset = deletable.length > 0 && items.length < total;
         btnFiltered.style.display = isFilteredSubset ? "flex" : "none";
         if (isFilteredSubset && lblFiltered) {
-          lblFiltered.textContent = t("ctx.deleteFiltered").replace("{n}", String(items.length));
+          lblFiltered.textContent = t("ctx.deleteFiltered").replace("{n}", String(deletable.length));
         }
       }
 
@@ -5785,16 +5852,20 @@
           ? `<span class="fmt-tag">+${item.steers.length}</span>`
           : "";
 
-        card.innerHTML =
-          `<div class="sb-item-head">` +
-            `<div class="sb-item-q">${escapeHtml(item.prompt)}</div>` +
-            `<button class="sb-item-del" type="button" title="${escapeHtml(t("sidebar.deleteItem"))}" aria-label="${escapeHtml(t("sidebar.deleteItem"))}">` +
+        const delBtnHtml = isItemWorking(item)
+          ? ""
+          : `<button class="sb-item-del" type="button" title="${escapeHtml(t("sidebar.deleteItem"))}" aria-label="${escapeHtml(t("sidebar.deleteItem"))}">` +
               `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
                 `<polyline points="3 6 5 6 21 6"></polyline>` +
                 `<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>` +
                 `<path d="M10 11v6"></path><path d="M14 11v6"></path>` +
               `</svg>` +
-            `</button>` +
+            `</button>`;
+
+        card.innerHTML =
+          `<div class="sb-item-head">` +
+            `<div class="sb-item-q">${escapeHtml(item.prompt)}</div>` +
+            delBtnHtml +
           `</div>` +
           steersHtml +
           `<div class="sb-item-ans">${escapeHtml(item.brief)}</div>` +
@@ -5830,6 +5901,7 @@
       const backdrop = document.getElementById("sidebarBackdrop");
       const searchInput = document.getElementById("sbSearchInput");
       const timeFilter = document.getElementById("sbTimeFilter");
+      const statusFilter = document.getElementById("sbStatusFilter");
       const dateRange = document.getElementById("sbDateRange");
       const dateFrom = document.getElementById("sbDateFrom");
       const dateTo = document.getElementById("sbDateTo");
@@ -5848,6 +5920,7 @@
           renderHistorySidebar(true);
         });
       }
+      if (statusFilter) statusFilter.addEventListener("change", () => renderHistorySidebar(true));
       if (dateFrom) dateFrom.addEventListener("change", () => renderHistorySidebar(true));
       if (dateTo) dateTo.addEventListener("change", () => renderHistorySidebar(true));
 
@@ -5870,10 +5943,11 @@
         ctxDelFiltered.addEventListener("click", () => {
           closeSidebarContextMenu();
           const { items } = collectSidebarItems();
-          if (items.length === 0) return;
+          const deletable = items.filter((it) => !isItemWorking(it));
+          if (deletable.length === 0) return;
           openConfirm(
-            t("confirm.deleteFiltered").replace("{n}", String(items.length)),
-            () => deleteHistoryItems(items)
+            t("confirm.deleteFiltered").replace("{n}", String(deletable.length)),
+            () => deleteHistoryItems(deletable)
           );
         });
       }
@@ -6258,6 +6332,7 @@
     });
     document.getElementById("histKeyword").addEventListener("input", renderHistoryTable);
     document.getElementById("histTimeFilter").addEventListener("change", renderHistoryTable);
+    document.getElementById("histStatusFilter").addEventListener("change", renderHistoryTable);
     document.getElementById("histScope").addEventListener("change", renderHistoryTable);
     document.getElementById("btnSyncRemote").addEventListener("click", requestRemoteHistory);
     document.getElementById("btnClearHistory").addEventListener("click", () => {
