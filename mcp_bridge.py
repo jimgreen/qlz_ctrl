@@ -19,6 +19,7 @@ import os
 import shlex
 import socket
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -38,8 +39,227 @@ def _truncate_json(obj: Any, max_chars: int = 8000) -> str:
     return text[:max_chars] + f"\n... (已截断，共 {len(text)} 字符)"
 
 
+# d:/qinling/modules 下全部 12 个官方 MCP 模块预置速查（经本机实测核验的高频只读/分析工具）
+PRESET_MCP_MODULES: List[Dict[str, Any]] = [
+    {
+        "service": "scada",
+        "module_dir": "scada",
+        "domain": "SCADA 实时监控、风光柴储氢负荷功率、告警、设备台账、通信状态、气象与月报",
+        "tools": [
+            "scada_get_overview（全站实时功率/绿电占比/累计电量）",
+            "scada_get_energy_flow（全景双向能流与气象）",
+            "scada_get_polar_cockpit（极地保供7张核心卡片）",
+            "scada_list_devices（按 wind/pv/diesel/storage/hydrogen 查设备）",
+            "scada_get_device_detail",
+            "scada_get_device_trend",
+            "scada_get_alarms",
+            "scada_get_comm_status",
+            "scada_get_statistics",
+            "scada_get_analytics",
+            "scada_weather_control",
+            "scdfe_d_get_status",
+        ],
+    },
+    {
+        "service": "graph_modeling",
+        "module_dir": "graph_modeling_platform",
+        "domain": "电力/氢能/热力图上建模平台、方案树、拓扑检查与模型/SVG/E格式导出",
+        "tools": [
+            "gmp_list_schemes",
+            "gmp_list_scheme_models",
+            "gmp_get_model_json",
+            "gmp_get_library",
+            "gmp_list_runtime_clients",
+            "gmp_get_runtime_model",
+            "gmp_get_runtime_devices",
+            "gmp_export_model",
+        ],
+    },
+    {
+        "service": "rtdb",
+        "module_dir": "rtdb",
+        "domain": "SQLite 实时数据库管理、逻辑表结构、分页查询、采样趋势与完整性审计",
+        "tools": [
+            "rtdb_ops_overview",
+            "rtdb_service_info",
+            "rtdb_list_workspaces",
+            "rtdb_list_databases",
+            "rtdb_list_tables",
+            "rtdb_get_schema",
+            "rtdb_query_rows",
+            "rtdb_get_sample_trends",
+            "rtdb_check_table",
+        ],
+    },
+    {
+        "service": "samp",
+        "module_dir": "samp",
+        "domain": "SAMP 历史采样、时序聚合曲线、阈值越限告警、归档治理与边缘巡检",
+        "tools": [
+            "samp_get_health",
+            "samp_get_status",
+            "samp_list_definitions",
+            "samp_query_samples",
+            "samp_query_series（历史曲线与min/max/avg）",
+            "samp_list_threshold_alarms",
+            "samp_list_result_databases",
+            "samp_fleet_overview",
+        ],
+    },
+    {
+        "service": "formula",
+        "module_dir": "formula",
+        "domain": "Formula Studio 实时库公式定义、计算监视、血缘拓扑与 Python 试算",
+        "tools": [
+            "formula_get_dashboard_snapshot",
+            "formula_get_monitor_snapshot",
+            "formula_list_formulas",
+            "formula_get_formula",
+            "formula_preview_formula",
+            "formula_analyze_dependencies",
+            "formula_get_performance_stats",
+            "formula_get_event_and_bus_status",
+        ],
+    },
+    {
+        "service": "pas",
+        "module_dir": "pas",
+        "domain": "PAS 在线状态估计(SE)、潮流(LF)、静态安全(CA)、24h预警(EW)与氢热耦合",
+        "tools": [
+            "pas_pipeline_status（SE/LF/CA/EW总览）",
+            "pas_system_health",
+            "pas_se_overview",
+            "pas_se_bad_data",
+            "pas_lf_home",
+            "pas_lf_results",
+            "pas_ca_home",
+            "pas_ca_risks",
+            "pas_ew_home",
+            "pas_ew_risks",
+            "pas_ew_coupling",
+            "pas_weather_get",
+            "pas_dispatch_overview",
+        ],
+    },
+    {
+        "service": "forecast",
+        "module_dir": "forecast",
+        "domain": "15分钟气象、风电、光伏与负荷四尺度预测及 NWP/算法精度对比",
+        "tools": [
+            "forecast_get_overview",
+            "forecast_get_system_health",
+            "forecast_list_points",
+            "forecast_get_dispatch（15分钟调度预测曲线）",
+            "forecast_get_realtime_monitor",
+            "forecast_get_period_stats",
+            "forecast_compare_nwp_sources",
+            "forecast_compare_models",
+        ],
+    },
+    {
+        "service": "schedule",
+        "module_dir": "schedule",
+        "domain": "风-光-氢-储-柴三层 MILP 协同优化调度（周前/日前/日内）",
+        "tools": [
+            "schedule_system_overview",
+            "schedule_runtime_state_get（SOC/储氢/实时态）",
+            "schedule_plan_dispatch_steps（查询周/日/日内计划）",
+            "schedule_control_status",
+            "schedule_datasources_status",
+            "schedule_mode_list",
+            "schedule_mode_compare",
+            "schedule_logs_list",
+        ],
+    },
+    {
+        "service": "agc",
+        "module_dir": "agc",
+        "domain": "自动发电控制(AGC)开闭环策略、实时断面、设备跟踪、YT/YK台账与沙盘推演",
+        "tools": [
+            "agc_monitor_get_health",
+            "agc_monitor_get_snapshot",
+            "agc_monitor_get_agc_status",
+            "agc_monitor_query_measurements",
+            "agc_monitor_query_trends",
+            "agc_monitor_get_device_tracking",
+            "agc_dev_list_configs",
+            "agc_cmd_list_commands",
+            "agc_sim_preview_strategy",
+        ],
+    },
+    {
+        "service": "power_plan",
+        "module_dir": "power_plan_web",
+        "domain": "8760 时序容量规划、方案评估、频率稳定校核、供电可靠性与多方案对比",
+        "tools": [
+            "powerplan_system_status",
+            "powerplan_tasks_list",
+            "powerplan_scheme_list",
+            "powerplan_scheme_get",
+            "powerplan_opt_status",
+            "powerplan_eval_status",
+            "powerplan_reliability_status",
+            "powerplan_freq_status",
+            "powerplan_compare_schemes",
+            "powerplan_report_insights",
+        ],
+    },
+    {
+        "service": "simulator",
+        "module_dir": "simulator",
+        "domain": "极地微电网教员端/学员端实时仿真、故障注入、演练评分与 IEC 104 联动",
+        "tools": [
+            "polar_sim_health_overview",
+            "polar_sim_list_models",
+            "polar_sim_get_snapshot",
+            "polar_sim_query_measurements",
+            "polar_sim_list_devices",
+            "polar_sim_list_faults",
+            "polar_drill_get_overview",
+            "polar_trainee_get_status",
+            "polar_scada104_get_status",
+        ],
+    },
+    {
+        "service": "report",
+        "module_dir": "report",
+        "domain": "企业级报表、BI大屏、动态文档报告、Chat2BI、时序采集与定时分发",
+        "tools": [
+            "platform_overview",
+            "scene_list",
+            "dataset_list",
+            "dataset_query",
+            "template_list",
+            "report_render",
+            "report_export",
+            "dashboard_data",
+            "document_render",
+            "ai_nl_query",
+            "ai_chat2bi",
+            "tsdb_overview",
+            "scheduler_list_jobs",
+        ],
+    },
+]
+
+
+def _build_mcp_preset_prompt() -> str:
+    """将全部 12 个预置 MCP 模块及高频工具渲染为紧凑的系统提示速查表。"""
+    lines = ["【本机 modules 全部 12 个 MCP 模块预置速查（优先直接调用 hub_call_tool，无需先查清单）】"]
+    for item in PRESET_MCP_MODULES:
+        tools_str = "、".join(item["tools"])
+        lines.append(f"- service='{item['service']}'（{item['domain']}）：{tools_str}")
+    lines.append(
+        "- 配套非 MCP 模块：fes（前置网关健康用 hub_health_check(include_fes=true)，通信细节用 scada.scada_get_comm_status）；"
+        "analysis（离线分析文件直接调 list_analysis_files）。"
+    )
+    return "\n".join(lines)
+
+
 class QinlingMCPBridge:
-    """进程内直连 d:/qinling/mcp 的轻量桥接器，支持免 LLM 指令与 LLM 智能编排。"""
+    """进程内直连 d:/qinling/mcp 的轻量桥接器，支持免 LLM 指令、按会话隔离的多轮上下文与 LLM 智能编排。"""
+
+    RESET_CONTEXT_CMDS = {"/新对话", "/清空上下文", "/reset", "/clear"}
 
     def __init__(
         self,
@@ -57,6 +277,64 @@ class QinlingMCPBridge:
         self._load_error: Optional[str] = None
         self._registry: Any = None
         self._local_store: Dict[str, Any] = {}
+        self._history_lock = threading.Lock()
+        self._chat_history: List[Dict[str, str]] = []
+        self._max_history_turns = max(1, min(int(self.llm_cfg.get("max_history_turns", 1024)), 4096))
+
+    @staticmethod
+    def _clip_history_text(text: str, limit: int = 1800) -> str:
+        clean = (text or "").strip()
+        if len(clean) <= limit:
+            return clean
+        return clean[:limit] + "\n... (历史摘要已截断)"
+
+    def seed_history(self, records: List[Dict[str, Any]]) -> int:
+        """从持久化历史按时间正序恢复当前用户的近期对话上下文（遇到清空指令自动截断更早记录）。"""
+        restored: List[Dict[str, str]] = []
+        for rec in records:
+            if str(rec.get("status", "ok")).lower() != "ok":
+                continue
+            u_text = str(rec.get("user_text", "")).strip()
+            a_text = str(rec.get("reply_text", "")).strip()
+            if not u_text:
+                continue
+            if u_text.split()[0].lower() in self.RESET_CONTEXT_CMDS:
+                restored.clear()
+                continue
+            if not a_text:
+                continue
+            restored.append({"role": "user", "content": self._clip_history_text(u_text, 600)})
+            restored.append({"role": "assistant", "content": self._clip_history_text(a_text, 1800)})
+
+        max_msgs = self._max_history_turns * 2
+        with self._history_lock:
+            self._chat_history = restored[-max_msgs:]
+            return len(self._chat_history) // 2
+
+    def get_history_snapshot(self) -> List[Dict[str, str]]:
+        """返回当前用户对话历史的安全副本。"""
+        with self._history_lock:
+            return [dict(item) for item in self._chat_history]
+
+    def append_history(self, user_text: str, reply_text: str) -> None:
+        """记录本轮问答到当前用户上下文滑动窗口。"""
+        u_clean = self._clip_history_text(user_text, 600)
+        a_clean = self._clip_history_text(reply_text, 1800)
+        if not u_clean or not a_clean:
+            return
+        max_msgs = self._max_history_turns * 2
+        with self._history_lock:
+            self._chat_history.append({"role": "user", "content": u_clean})
+            self._chat_history.append({"role": "assistant", "content": a_clean})
+            if len(self._chat_history) > max_msgs:
+                self._chat_history = self._chat_history[-max_msgs:]
+
+    def clear_history(self) -> int:
+        """清空当前用户上下文，返回清除的对话轮数。"""
+        with self._history_lock:
+            turns = len(self._chat_history) // 2
+            self._chat_history.clear()
+            return turns
 
     def _ensure_loaded(self) -> None:
         if self._loaded:
@@ -190,22 +468,46 @@ class QinlingMCPBridge:
 
         # 1. 显式斜杠快捷指令（确定性、零 LLM 费用）
         if text.startswith("/"):
-            return self._dispatch_slash(text, steps, report_step)
+            cmd_head = text.split()[0].lower()
+            if cmd_head in self.RESET_CONTEXT_CMDS:
+                cleared = self.clear_history()
+                msg = f"已清空当前会话上下文（共清除 {cleared} 轮历史记忆），现在可以开始新话题。"
+                report_step("done", msg, 100)
+                rep = ReportContent(
+                    title="上下文已重置",
+                    subtitle=socket.gethostname(),
+                    summary=msg,
+                    steps=steps,
+                )
+                return msg, rep, steps
+            reply, rep, st = self._dispatch_slash(text, steps, report_step)
+            self.append_history(text, reply)
+            return reply, rep, st
 
-        # 2. 已启用且配置了 API Key 时，走自然语言 LLM + MCP Tool-Calling 编排
+        # 2. 已启用且配置了 API Key 时，走自然语言 LLM + MCP Tool-Calling 编排（携带多轮上下文）
         if self._is_llm_ready():
-            return self._run_llm_agent(text, steps, report_step)
+            reply, rep, st = self._run_llm_agent(text, steps, report_step)
+            self.append_history(text, reply)
+            return reply, rep, st
 
         # 3. 未配置 LLM 时，做轻量关键词路由，让常见口语也能直接驱动本机 MCP
         lower = text.lower()
         if any(k in lower for k in ("巡检", "健康", "在线", "状态", "health")):
-            return self._cmd_health([], steps, report_step)
+            reply, rep, st = self._cmd_health([], steps, report_step)
+            self.append_history(text, reply)
+            return reply, rep, st
         if any(k in lower for k in ("总览", "微电网", "设备", "数据库", "overview")):
-            return self._cmd_overview(steps, report_step)
+            reply, rep, st = self._cmd_overview(steps, report_step)
+            self.append_history(text, reply)
+            return reply, rep, st
         if any(k in lower for k in ("服务", "模块", "service")):
-            return self._cmd_services(steps, report_step)
+            reply, rep, st = self._cmd_services(steps, report_step)
+            self.append_history(text, reply)
+            return reply, rep, st
         if any(k in lower for k in ("工具", "tool")):
-            return self._cmd_tools([], steps, report_step)
+            reply, rep, st = self._cmd_tools([], steps, report_step)
+            self.append_history(text, reply)
+            return reply, rep, st
 
         report_step("done", "未配置大模型 API，返回快捷指令引导", 100)
         tip = (
@@ -263,6 +565,7 @@ class QinlingMCPBridge:
             "• /服务 — 列出已注册的 12 个 MCP 业务模块及门禁开关\n"
             "• /工具 [模块] [关键词] — 检索下游 MCP 工具目录及风险分级\n"
             "• /调用 <模块> <工具名> [JSON参数] — 代理调用指定本机 MCP 工具\n"
+            "• /新对话 — 清空当前用户上下文记忆（默认保留最近 1024 轮对话）\n"
             "• 在 config.json 启用 llm 后，可直接语音或文字对话自动编排本机 MCP。"
         )
         sec = ReportSection(
@@ -273,7 +576,8 @@ class QinlingMCPBridge:
                 ["/总览", "工作区模型与业务库总览（离线可用）", "/总览"],
                 ["/服务", "列出已注册 MCP 模块与端口", "/服务"],
                 ["/工具", "检索下游工具列表与风险等级", "/工具 agc 或 /工具 forecast"],
-                ["/调用", "代理执行任意本机 MCP 工具", '/调用 scada get_summary {}'],
+                ["/调用", "代理执行任意本机 MCP 工具", '/调用 scada scada_get_overview {}'],
+                ["/新对话", "清空当前用户上下文记忆", "/新对话 或 /reset"],
             ],
         )
         rep = ReportContent(
@@ -626,6 +930,21 @@ class QinlingMCPBridge:
             {
                 "type": "function",
                 "function": {
+                    "name": "describe_database",
+                    "description": "[离线可用] 查看指定 SQLite 数据库的表结构及行数。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "db_path": {"type": "string"},
+                            "include_counts": {"type": "boolean", "default": False},
+                        },
+                        "required": ["db_path"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "query_database",
                     "description": "[离线可用] 对指定 SQLite 数据库执行只读 SELECT 查询。",
                     "parameters": {
@@ -653,6 +972,20 @@ class QinlingMCPBridge:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_analysis_files",
+                    "description": "[离线可用] 列出秦岭站 analysis 目录下的运行分析报告、统计表与数据文件。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "category": {"type": "string"},
+                            "limit": {"type": "integer", "default": 100},
+                        },
+                    },
+                },
+            },
         ]
 
     def _run_llm_agent(
@@ -673,23 +1006,20 @@ class QinlingMCPBridge:
         system_prompt = (
             "你是南极秦岭站本地综合能源 MCP 运维助手。请优先调用工具获取真实运行数据，严禁编造数据，"
             "最终用清晰简洁的简体中文给出结论、关键数据与异常/建议。\n\n"
-            "【常用本机 MCP 工具速查（优先直接调用 hub_call_tool，避免重复盲查）】\n"
-            "- 全站实时功率（风电/光伏/柴发/储能/氢能/负荷、绿电占比、发电量）：service='scada', tool_name='scada_get_overview', arguments={}\n"
-            "- 全景能量流向与实测气象：service='scada', tool_name='scada_get_energy_flow', arguments={}\n"
-            "- 极地保供核心卡片：service='scada', tool_name='scada_get_polar_cockpit', arguments={}\n"
-            "- 设备列表（category 可选 wind/pv/diesel/storage/hydrogen）：service='scada', tool_name='scada_list_devices'\n"
-            "- 活动告警：service='scada', tool_name='scada_get_alarms', arguments={}\n"
-            "- 通信状态：service='scada', tool_name='scada_get_comm_status', arguments={}\n"
-            "- 日/月/年电量统计与专项分析：service='scada', tool_name='scada_get_statistics' 或 'scada_get_analytics'\n"
-            "- 其他可用模块：graph_modeling, rtdb, samp, formula, scada, pas, forecast, schedule, agc, power_plan, simulator, report（仅当上述工具无法满足时再用 hub_discover_tools 查询对应模块）。\n\n"
+            f"{_build_mcp_preset_prompt()}\n\n"
             "【高效收敛原则】\n"
-            "1. 已知目标模块和工具名时直接调用 hub_call_tool，不要先调用 hub_list_services。\n"
-            "2. 对单点指标/状态类问题（如查询某项实时功率、告警或开关状态），拿到核心数据及必要质量提示后立即直接作答，"
-            "严禁发散巡检其他无关接口，尽量在 1~2 轮工具调用内完成。"
+            "1. 根据用户问题匹配上述预置模块和工具名，直接调用 hub_call_tool(service=..., tool_name=..., arguments=...)；"
+            "仅当预置清单未覆盖具体参数或冷门工具时，再对该模块调用 hub_discover_tools(service=..., include_schema=true)，不要盲目先调 hub_list_services。\n"
+            "2. 对单点指标/状态类问题（如查询实时功率、预测曲线、告警、调度计划或开关状态），拿到核心数据及必要质量提示后立即直接作答，"
+            "严禁发散巡检其他无关模块，尽量在 1~2 轮工具调用内完成。\n"
+            "3. 已为你附带该用户最近几轮对话上下文：遇到追问、省略主语或指代（如“它”、“刚才的新能源”、“再对比一下”、“怎么处理”）时，必须结合上下文准确承接；"
+            "若问题本身可完全依据上一轮已查数据推导/解释则直接作答，需要新指标或最新实时值时再调用工具。"
         )
 
+        history_msgs = self.get_history_snapshot()
         messages: List[Dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
+            *history_msgs,
             {"role": "user", "content": user_text},
         ]
         tools_schema = self._llm_tool_definitions()

@@ -352,11 +352,17 @@ class ClientSession:
 
 
 class ClientSessionManager:
-    """管理全部独立客户端会话，支持按 client_id 隔离密钥、权限与并发配额。"""
+    """管理全部独立客户端会话，支持按 client_id 隔离密钥、权限、上下文与并发配额。"""
 
-    def __init__(self, cfg: Dict[str, Any], reports_root: Path) -> None:
+    def __init__(
+        self,
+        cfg: Dict[str, Any],
+        reports_root: Path,
+        history_store: Optional[TaskHistoryStore] = None,
+    ) -> None:
         self.cfg = cfg
         self.reports_root = reports_root
+        self.history_store = history_store
         self._sessions: Dict[str, ClientSession] = {}
         self._lock = threading.Lock()
 
@@ -397,13 +403,24 @@ class ClientSessionManager:
                 max_skew_sec=self.cfg["max_skew_sec"],
                 concurrency_limit=per_limit,
             )
+            restored_turns = 0
+            if self.history_store is not None:
+                max_hist = max(1, min(int(self.cfg.get("llm", {}).get("max_history_turns", 1024)), 2048))
+                try:
+                    recent = self.history_store.list_tasks(client_id=key, limit=min(2048, max_hist + 10))
+                    # list_tasks 为倒序，反转为时间正序后注入该用户专属上下文
+                    restored_turns = session.mcp_bridge.seed_history(list(reversed(recent)))
+                except Exception as exc:
+                    LOGGER.warning("恢复客户端上下文失败 client_id=%s err=%s", key, exc)
+
             self._sessions[key] = session
             LOGGER.info(
-                "初始化独立客户端会话 client_id=%s scoped=%s allow_control=%s concurrency=%d",
+                "初始化独立客户端会话 client_id=%s scoped=%s allow_control=%s concurrency=%d restored_turns=%d",
                 key,
                 scoped,
                 allow_ctrl,
                 per_limit,
+                restored_turns,
             )
             return session
 
@@ -462,6 +479,7 @@ def load_config(config_path: Path) -> Dict[str, Any]:
             "api_key": str(os.getenv("LLM_API_KEY") or llm_raw.get("api_key") or ""),
             "model": str(os.getenv("LLM_MODEL") or llm_raw.get("model") or "deepseek-chat"),
             "max_turns": int(llm_raw.get("max_turns", 6)),
+            "max_history_turns": max(1, min(int(llm_raw.get("max_history_turns", 1024)), 2048)),
             "timeout_sec": float(llm_raw.get("timeout_sec", 60)),
             "reasoning_effort": str(os.getenv("LLM_REASONING_EFFORT") or llm_raw.get("reasoning_effort") or "").strip(),
         },
@@ -487,7 +505,7 @@ class RemoteControlAgent:
         self.base_dir = base_dir or Path(__file__).resolve().parent
         self.reports_root = self.base_dir / "data" / "reports"
         self.history = TaskHistoryStore(self.base_dir / "data" / "history.db")
-        self.sessions = ClientSessionManager(cfg, self.reports_root)
+        self.sessions = ClientSessionManager(cfg, self.reports_root, history_store=self.history)
 
         self.device_id = cfg["device_id"]
         prefix = cfg["topic_prefix"]

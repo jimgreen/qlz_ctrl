@@ -14,29 +14,35 @@
       color-scheme: dark;
       --bg-canvas: #0B0F19;
       --bg-surface: #111827;
+      --bg-elevated: #161F31;
       --bg-subtle: #1E293B;
-      --bg-hover: #243247;
+      --bg-hover: #26354C;
       --bg-selected: rgba(56, 189, 248, 0.14);
-      --table-stripe: #162032;
+      --table-stripe: #141D2E;
       --table-hover: #1E293B;
       --text-primary: #F8FAFC;
       --text-secondary: #94A3B8;
+      --text-muted: #64748B;
       --accent: #38BDF8;
       --accent-hover: #0EA5E9;
+      --accent-soft: rgba(56, 189, 248, 0.13);
       --ok: #34D399;
       --ok-soft: rgba(52, 211, 153, 0.14);
       --warn: #FBBF24;
       --warn-soft: rgba(251, 191, 36, 0.15);
       --danger: #FB7185;
       --danger-soft: rgba(251, 113, 133, 0.16);
-      --bubble-user: #0C4A6E;
-      --bubble-user-border: rgba(56, 189, 248, 0.35);
-      --bubble-pc: #141E30;
+      --bubble-user: linear-gradient(135deg, #0E4F78 0%, #0B3E5E 100%);
+      --bubble-user-border: rgba(56, 189, 248, 0.36);
+      --bubble-pc: #131C2E;
+      --md-code-bg: rgba(15, 23, 42, 0.85);
+      --md-quote-bg: rgba(56, 189, 248, 0.06);
       --border: 1px solid rgba(255, 255, 255, 0.08);
-      --border-strong: 1px solid rgba(255, 255, 255, 0.16);
+      --border-strong: 1px solid rgba(255, 255, 255, 0.15);
       --radius-card: 10px;
       --radius-btn: 6px;
-      --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.28);
+      --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.36);
+      --chat-pane-w: 46%;
       --font-sans: "Inter", "Segoe UI", "Roboto", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
       --font-mono: "JetBrains Mono", "Fira Code", Consolas, ui-monospace, monospace;
       accent-color: var(--accent);
@@ -45,43 +51,42 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       height: 100%;
+      width: 100%;
       background: var(--bg-canvas);
       color: var(--text-primary);
       font-family: var(--font-sans);
       font-size: 13px;
-      line-height: 1.5;
+      line-height: 1.55;
       -webkit-font-smoothing: antialiased;
       overflow: hidden;
     }
 
     * { scrollbar-width: thin; scrollbar-color: #334155 var(--bg-surface); }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: var(--bg-surface); }
+    ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
     ::-webkit-scrollbar-thumb:hover { background: #475569; }
     select option { background: var(--bg-surface); color: var(--text-primary); }
 
-    /* 上下主外壳：满屏 100dvh 高度链 */
+    /* 全屏 100dvh 高度链：铺满桌面、PAD 与手机，彻底告别左右黑边 */
     .app-shell {
       display: flex;
       flex-direction: column;
+      width: 100%;
       height: 100vh;
       height: 100dvh;
-      max-width: 1040px;
-      margin: 0 auto;
       background: var(--bg-canvas);
-      border-left: var(--border);
-      border-right: var(--border);
+      overflow: hidden;
     }
 
-    /* 顶栏 38px */
+    /* 顶栏 40px */
     .topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
-      height: 38px;
-      padding: 0 10px;
+      gap: 8px;
+      height: 40px;
+      padding: 0 12px;
       background: var(--bg-surface);
       border-bottom: var(--border);
       flex-shrink: 0;
@@ -89,13 +94,25 @@
     .topbar-left {
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 8px;
       min-width: 0;
     }
-    .brand-icon { width: 17px; height: 17px; color: var(--accent); flex-shrink: 0; }
+    .brand-badge {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-icon { width: 15px; height: 15px; color: var(--accent); flex-shrink: 0; }
     .topbar h1 {
       font-size: 15px;
       font-weight: 600;
+      letter-spacing: 0.01em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -103,7 +120,7 @@
     .topbar-actions {
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
       flex-shrink: 0;
     }
 
@@ -112,20 +129,23 @@
       display: flex;
       align-items: center;
       min-height: 30px;
-      padding: 0 10px;
-      background: var(--bg-surface);
+      padding: 0 12px;
+      background: var(--bg-elevated);
       border-bottom: var(--border);
       overflow-x: auto;
+      scrollbar-width: none;
       flex-shrink: 0;
     }
+    .status-strip::-webkit-scrollbar { display: none; }
     .metric-item {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 2px 9px;
+      padding: 2px 10px;
       white-space: nowrap;
       border-right: var(--border);
       font-size: 12px;
+      flex-shrink: 0;
     }
     .metric-item:first-child { padding-left: 0; }
     .metric-item:last-child { border-right: none; }
@@ -134,12 +154,13 @@
       font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
       font-weight: 600;
+      color: var(--text-primary);
     }
     .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
     .dot-ok { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
     .dot-warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
     .dot-danger { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
-    .dot-muted { background: var(--text-secondary); }
+    .dot-muted { background: var(--text-muted); }
 
     /* 按钮与表单控件 */
     button, select, input, textarea { font-family: inherit; font-size: 13px; color: var(--text-primary); }
@@ -149,22 +170,24 @@
       justify-content: center;
       gap: 4px;
       height: 28px;
-      padding: 0 9px;
+      padding: 0 10px;
       border-radius: var(--radius-btn);
       border: var(--border-strong);
       background: var(--bg-subtle);
       cursor: pointer;
       white-space: nowrap;
-      transition: background 150ms ease-out, border-color 150ms ease-out;
+      transition: background 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms ease-out, color 150ms ease-out;
     }
-    .btn:hover:not(:disabled) { background: var(--bg-hover); }
+    .btn:hover:not(:disabled) { background: var(--bg-hover); border-color: rgba(255, 255, 255, 0.24); }
+    .btn:active:not(:disabled) { transform: translateY(0.5px); }
+    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn-primary { background: var(--accent); border-color: var(--accent); color: #0B0F19; font-weight: 600; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #06101C; font-weight: 600; }
     .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
     .btn-danger { background: var(--danger-soft); border-color: rgba(251, 113, 133, 0.35); color: var(--danger); }
-    .btn-danger:hover:not(:disabled) { background: rgba(251, 113, 133, 0.26); }
+    .btn-danger:hover:not(:disabled) { background: rgba(251, 113, 133, 0.25); }
     .btn-recording { background: var(--danger); border-color: var(--danger); color: #FFFFFF; }
-    .btn-sm { height: 24px; padding: 0 7px; font-size: 12px; }
+    .btn-sm { height: 25px; padding: 0 8px; font-size: 12px; }
     .ico { width: 15px; height: 15px; flex-shrink: 0; }
 
     .ctrl-select, .ctrl-input {
@@ -174,6 +197,7 @@
       padding: 0 8px;
       height: 28px;
       outline: none;
+      transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
     }
     .ctrl-select:focus, .ctrl-input:focus {
       border-color: var(--accent);
@@ -181,8 +205,8 @@
     }
     .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
-    /* ==================== 上方主体区：双分页标签（日志 / 结果） ==================== */
-    .stage-wrap {
+    /* ==================== 主工作台：手机/竖屏PAD单栏 <-> 横屏PAD/桌面双栏 ==================== */
+    .workspace {
       flex: 1;
       min-height: 0;
       display: flex;
@@ -190,13 +214,13 @@
       overflow: hidden;
     }
 
-    /* 单行整合分页栏 34px（左侧收缩 Tab，右侧操作工具） */
-    .tab-bar {
+    /* 仅窄屏显示的「日志 / 结果」单行分页栏 */
+    .mobile-tab-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      height: 34px;
+      height: 36px;
       padding: 0 10px;
       background: var(--bg-surface);
       border-bottom: var(--border);
@@ -216,8 +240,8 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      height: 24px;
-      padding: 0 11px;
+      height: 26px;
+      padding: 0 12px;
       border: none;
       border-radius: 5px;
       background: transparent;
@@ -237,15 +261,37 @@
     .tab-pill {
       display: inline-flex;
       align-items: center;
-      height: 15px;
+      height: 16px;
       padding: 0 5px;
       border-radius: 999px;
       font-size: 10px;
       font-family: var(--font-mono);
-      background: rgba(56, 189, 248, 0.16);
+      background: var(--accent-soft);
       color: var(--accent);
     }
     .tab-pill-ok { background: var(--ok-soft); color: var(--ok); }
+
+    /* 宽屏子面板标题栏（窄屏下隐藏） */
+    .pane-head {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      height: 34px;
+      padding: 0 12px;
+      background: var(--bg-surface);
+      border-bottom: var(--border);
+      flex-shrink: 0;
+    }
+    .pane-head-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
 
     .tab-tools {
       display: flex;
@@ -261,33 +307,96 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 280px;
+      max-width: 320px;
     }
 
-    /* 分页内容容器 */
-    .tab-pane {
+    /* 主分栏容器（窄屏 flex 纵向堆叠，宽屏 CSS Grid 左右双栏） */
+    .split-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .chat-col {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--bg-canvas);
+    }
+    .result-col {
       display: none;
       flex: 1;
       min-height: 0;
       flex-direction: column;
       overflow: hidden;
+      background: var(--bg-canvas);
     }
-    .tab-pane.active { display: flex; }
+    .split-resizer {
+      display: none;
+      width: 6px;
+      cursor: col-resize;
+      background: var(--bg-surface);
+      position: relative;
+      flex-shrink: 0;
+      user-select: none;
+    }
+    .split-resizer::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 2px;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.08);
+      transition: background 150ms ease-out;
+    }
+    .split-resizer:hover::after,
+    .split-resizer.dragging::after {
+      background: var(--accent);
+    }
 
-    /* Tab 1: 实时过程日志与对话流 */
+    /* 窄屏单栏切换规则：结果页激活时隐藏对话区，保留底部输入区随时可点 */
+    .workspace.mode-result .chat-col > .tab-pane { display: none; }
+    .workspace.mode-result .chat-col { flex: 0 0 auto; }
+    .workspace.mode-result .result-col { display: flex; flex: 1; }
+
+    /* 分页内容容器 */
+    .tab-pane {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ==================== 对话流与富文本气泡 ==================== */
     .chat-feed {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
-      padding: 10px 10px 12px;
+      padding: 12px 14px 14px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
+    }
+    .chat-empty {
+      margin: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-muted);
+      font-size: 12.5px;
+      padding: 24px 12px;
+      text-align: center;
     }
     .msg-row {
       display: flex;
       align-items: flex-start;
-      gap: 8px;
+      gap: 9px;
       max-width: 100%;
     }
     .msg-row.user { flex-direction: row-reverse; }
@@ -299,19 +408,20 @@
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 700;
       font-family: var(--font-mono);
       border: var(--border);
+      margin-top: 2px;
     }
     .avatar-pc { background: var(--bg-subtle); color: var(--accent); }
-    .avatar-user { background: rgba(56, 189, 248, 0.18); color: var(--accent); }
+    .avatar-user { background: var(--accent-soft); color: var(--accent); border-color: rgba(56, 189, 248, 0.28); }
 
     .bubble-wrap {
       display: flex;
       flex-direction: column;
-      gap: 3px;
-      max-width: min(84%, 720px);
+      gap: 4px;
+      max-width: min(88%, 780px);
       min-width: 0;
     }
     .msg-row.user .bubble-wrap { align-items: flex-end; }
@@ -320,29 +430,33 @@
       align-items: center;
       gap: 6px;
       font-size: 11px;
-      color: var(--text-secondary);
+      color: var(--text-muted);
       font-family: var(--font-mono);
     }
+
+    /* 关键修复：移除 .bubble 全局 white-space: pre-wrap，防止子卡片被 HTML 换行撑出大块空白 */
     .bubble {
-      padding: 8px 10px;
-      border-radius: 9px;
+      padding: 10px 12px;
+      border-radius: 10px;
       word-break: break-word;
-      white-space: pre-wrap;
       font-size: 13px;
-      line-height: 1.5;
+      line-height: 1.6;
     }
     .msg-row.user .bubble {
       background: var(--bubble-user);
       border: 1px solid var(--bubble-user-border);
       border-top-right-radius: 3px;
+      white-space: pre-wrap;
+      color: #F0F9FF;
     }
     .msg-row.pc .bubble {
       background: var(--bubble-pc);
-      border: var(--border);
+      border: var(--border-strong);
       border-top-left-radius: 3px;
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 9px;
+      min-width: 0;
     }
 
     .fmt-tag {
@@ -354,15 +468,114 @@
       font-size: 10px;
       font-weight: 600;
       font-family: var(--font-mono);
-      background: rgba(56, 189, 248, 0.15);
+      background: var(--accent-soft);
       color: var(--accent);
     }
 
+    /* ==================== Markdown 富文本排版 ==================== */
+    .md-body {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      color: var(--text-primary);
+      font-size: 13px;
+      line-height: 1.65;
+      min-width: 0;
+    }
+    .md-body > *:first-child { margin-top: 0; }
+    .md-body > *:last-child { margin-bottom: 0; }
+    .md-body h1, .md-body h2, .md-body h3, .md-body h4 {
+      color: #FFFFFF;
+      font-weight: 600;
+      line-height: 1.35;
+      margin-top: 4px;
+    }
+    .md-body h1 { font-size: 15px; padding-bottom: 4px; border-bottom: var(--border); }
+    .md-body h2 { font-size: 14px; color: var(--accent); }
+    .md-body h3, .md-body h4 { font-size: 13.5px; color: #E2E8F0; }
+    .md-body p { margin: 0; }
+    .md-body strong { color: #FFFFFF; font-weight: 600; }
+    .md-body hr { border: 0; border-top: var(--border-strong); margin: 4px 0; }
+    .md-body ul, .md-body ol {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .md-body li { margin: 0; }
+    .md-body li::marker { color: var(--accent); }
+    .md-body blockquote {
+      margin: 2px 0;
+      padding: 6px 10px;
+      border-left: 3px solid var(--accent);
+      background: var(--md-quote-bg);
+      border-radius: 0 6px 6px 0;
+      color: #CBD5E1;
+      font-size: 12.5px;
+    }
+    .md-body code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--md-code-bg);
+      border: var(--border);
+      color: #7DD3FC;
+      font-variant-numeric: tabular-nums;
+    }
+    .md-body pre {
+      margin: 2px 0;
+      padding: 9px 11px;
+      border-radius: 7px;
+      background: var(--md-code-bg);
+      border: var(--border);
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+    .md-body pre code {
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: #E2E8F0;
+      font-size: 12px;
+      white-space: pre;
+    }
+    .md-table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border: var(--border);
+      border-radius: 6px;
+      margin: 2px 0;
+    }
+    .md-body table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: auto;
+      font-size: 12px;
+    }
+    .md-body th, .md-body td {
+      padding: 5px 8px;
+      border-bottom: var(--border);
+      vertical-align: middle;
+      white-space: normal;
+      text-align: left;
+    }
+    .md-body th {
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-weight: 600;
+      position: static;
+      height: auto;
+    }
+    .md-body tbody tr:last-child td { border-bottom: none; }
+
+    /* 过程日志折叠卡片 */
     .progress-box {
       background: var(--bg-canvas);
       border: var(--border);
-      border-radius: 6px;
-      padding: 6px 8px;
+      border-radius: 7px;
+      padding: 6px 9px;
       font-size: 12px;
     }
     .progress-head {
@@ -414,29 +627,42 @@
       display: flex;
       flex-direction: column;
       gap: 2px;
-      max-height: 160px;
+      max-height: 168px;
       overflow-y: auto;
       font-family: var(--font-mono);
       font-size: 11.5px;
+      line-height: 1.45;
       color: var(--text-secondary);
     }
     .progress-box.collapsed .progress-list { display: none; }
 
+    /* 精致紧凑的报告附件卡片 */
     .file-card {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 10px;
       background: var(--bg-surface);
       border: var(--border-strong);
-      border-radius: 7px;
-      padding: 6px 9px;
+      border-radius: 8px;
+      padding: 7px 10px;
+      transition: border-color 150ms ease-out, background 150ms ease-out;
     }
-    .file-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .file-card:hover {
+      border-color: rgba(56, 189, 248, 0.35);
+      background: var(--bg-elevated);
+    }
+    .file-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      flex: 1;
+    }
     .file-badge {
-      width: 32px;
-      height: 32px;
-      border-radius: 6px;
+      width: 34px;
+      height: 34px;
+      border-radius: 7px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -444,23 +670,34 @@
       font-size: 10px;
       font-weight: 700;
       flex-shrink: 0;
+      letter-spacing: 0.02em;
     }
-    .fb-html { background: rgba(56, 189, 248, 0.16); color: var(--accent); }
-    .fb-pdf { background: var(--danger-soft); color: var(--danger); }
-    .fb-docx { background: var(--ok-soft); color: var(--ok); }
-    .file-info { min-width: 0; }
+    .fb-html { background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.25); }
+    .fb-pdf { background: var(--danger-soft); color: var(--danger); border: 1px solid rgba(251, 113, 133, 0.28); }
+    .fb-docx { background: var(--ok-soft); color: var(--ok); border: 1px solid rgba(52, 211, 153, 0.28); }
+    .file-info {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
     .file-name {
       font-size: 12px;
       font-weight: 600;
       font-family: var(--font-mono);
+      color: var(--text-primary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .file-meta { font-size: 11px; color: var(--text-secondary); font-family: var(--font-mono); }
+    .file-meta {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+    }
     .file-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 
-    /* Tab 2: 结果直览页（直接铺满呈现结果文件） */
+    /* ==================== 右栏 / Tab2: 结果直览页 ==================== */
     .result-viewport {
       flex: 1;
       min-height: 0;
@@ -468,6 +705,7 @@
       flex-direction: column;
       background: var(--bg-canvas);
       overflow: hidden;
+      position: relative;
     }
     .result-iframe {
       flex: 1;
@@ -476,40 +714,39 @@
       border: 0;
       background: #FFFFFF;
     }
+    body.resizing-split .result-iframe { pointer-events: none; }
     .result-doc-view {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
-      padding: 12px 14px;
+      padding: 14px 16px;
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
     .result-text-card {
       background: var(--bg-surface);
-      border: var(--border);
-      border-radius: 8px;
-      padding: 12px 14px;
-      font-size: 13.5px;
-      line-height: 1.65;
-      white-space: pre-wrap;
-      word-break: break-word;
+      border: var(--border-strong);
+      border-radius: 9px;
+      padding: 14px 16px;
     }
     .result-empty {
       flex: 1;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
-      color: var(--text-secondary);
+      gap: 6px;
+      color: var(--text-muted);
       font-family: var(--font-mono);
-      font-size: 13px;
+      font-size: 12.5px;
     }
 
-    /* ==================== 下方固定区：语音 + 文字输入 ==================== */
+    /* ==================== 底部固定输入区 ==================== */
     .composer {
       background: var(--bg-surface);
       border-top: var(--border);
-      padding: 6px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+      padding: 7px 12px calc(9px + env(safe-area-inset-bottom, 0px));
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -521,19 +758,21 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
+      gap: 8px;
     }
     .quick-chips {
       display: flex;
       align-items: center;
       gap: 5px;
       overflow-x: auto;
+      scrollbar-width: none;
       min-width: 0;
-      padding-bottom: 1px;
+      padding: 1px 0;
     }
+    .quick-chips::-webkit-scrollbar { display: none; }
     .chip {
       height: 24px;
-      padding: 0 8px;
+      padding: 0 9px;
       border-radius: 999px;
       border: var(--border);
       background: var(--bg-canvas);
@@ -541,16 +780,19 @@
       font-size: 12px;
       cursor: pointer;
       white-space: nowrap;
+      flex-shrink: 0;
       transition: color 150ms, border-color 150ms, background 150ms;
     }
     .chip:hover { color: var(--text-primary); border-color: var(--accent); background: var(--bg-subtle); }
+    .chip-reset { border-color: rgba(56, 189, 248, 0.25); color: var(--accent); }
+    .chip-reset:hover { background: var(--accent-soft); border-color: var(--accent); color: #E0F2FE; }
 
     .input-row { display: flex; align-items: flex-end; gap: 6px; }
     .chat-input {
       flex: 1;
       min-width: 0;
       min-height: 36px;
-      max-height: 108px;
+      max-height: 112px;
       padding: 7px 10px;
       background: var(--bg-canvas);
       border: var(--border-strong);
@@ -558,29 +800,29 @@
       resize: none;
       outline: none;
       line-height: 1.45;
-      font-size: 14px;
+      font-size: 13.5px;
     }
     .chat-input:focus {
       border-color: var(--accent);
       box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.16);
     }
-    .input-btn-sq { height: 36px; min-width: 36px; padding: 0 10px; border-radius: 8px; }
+    .input-btn-sq { height: 36px; min-width: 36px; padding: 0 12px; border-radius: 8px; }
 
-    /* 模态弹窗 */
+    /* ==================== 模态弹窗与表格 ==================== */
     .modal-mask {
       position: fixed;
       inset: 0;
       z-index: 100;
-      background: rgba(4, 8, 18, 0.76);
+      background: rgba(4, 8, 18, 0.78);
       display: none;
       align-items: center;
       justify-content: center;
-      padding: 10px;
+      padding: 12px;
     }
     .modal-mask.open { display: flex; }
     .modal {
       width: 100%;
-      max-width: 480px;
+      max-width: 500px;
       max-height: 92dvh;
       background: var(--bg-surface);
       border: var(--border-strong);
@@ -590,7 +832,7 @@
       flex-direction: column;
       overflow: hidden;
     }
-    .modal-lg { max-width: 900px; height: 90dvh; }
+    .modal-lg { max-width: 960px; height: 88dvh; }
     .modal-sm { max-width: 340px; }
     .modal-head {
       display: flex;
@@ -631,27 +873,81 @@
 
     .hist-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .hist-toolbar .ctrl-input { flex: 1; min-width: 140px; }
-    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-    thead th {
+    .hist-table-wrap { flex: 1; min-height: 0; overflow: auto; border: var(--border); border-radius: 6px; }
+    .hist-table-wrap table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .hist-table-wrap thead th {
       position: sticky; top: 0; z-index: 2;
       background: var(--bg-subtle); color: var(--text-secondary);
       font-size: 12px; font-weight: 600; text-align: left;
       height: 28px; padding: 0 8px; border-bottom: var(--border);
       vertical-align: middle; white-space: nowrap;
     }
-    tbody td {
+    .hist-table-wrap tbody td {
       height: 30px; padding: 0 8px; border-bottom: var(--border);
       font-size: 12px; vertical-align: middle;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    tbody tr:nth-child(even) { background: var(--table-stripe); }
-    tbody tr:hover { background: var(--table-hover); }
+    .hist-table-wrap tbody tr:nth-child(even) { background: var(--table-stripe); }
+    .hist-table-wrap tbody tr:hover { background: var(--table-hover); }
 
-    @media (max-width: 640px) {
-      .app-shell { border: none; }
+    /* ==================== 响应式断点：电脑宽屏 & 横屏 PAD 双栏工作台 ==================== */
+    @media (min-width: 960px) {
+      .mobile-tab-bar { display: none; }
+      .pane-head { display: flex; }
+      .split-stage {
+        display: grid;
+        grid-template-columns: var(--chat-pane-w, 46%) 6px minmax(0, 1fr);
+        flex-direction: row;
+      }
+      .split-resizer { display: block; }
+      .workspace.mode-result .chat-col,
+      .chat-col {
+        display: flex;
+        flex: none;
+        height: 100%;
+        min-width: 0;
+      }
+      .workspace.mode-result .chat-col > .tab-pane { display: flex; }
+      .workspace.mode-result .result-col,
+      .result-col {
+        display: flex;
+        flex: none;
+        height: 100%;
+        min-width: 0;
+      }
       .bubble-wrap { max-width: 90%; }
+    }
+
+    /* ==================== 竖屏 PAD（641px - 959px） ==================== */
+    @media (min-width: 641px) and (max-width: 959px) {
+      .chat-feed { padding: 12px 18px; }
+      .composer { padding: 8px 18px calc(10px + env(safe-area-inset-bottom, 0px)); }
+      .bubble-wrap { max-width: 86%; }
+      .result-file-tag { max-width: 240px; }
+    }
+
+    /* ==================== 手机端（<= 640px） ==================== */
+    @media (max-width: 640px) {
+      .topbar { padding: 0 8px; gap: 5px; height: 38px; }
+      .topbar h1 { font-size: 14px; }
+      .brand-badge { width: 22px; height: 22px; }
+      .topbar-actions { gap: 4px; }
+      .topbar-actions .btn-sm { padding: 0 6px; font-size: 11.5px; }
+      #langSelect { max-width: 72px; padding: 0 4px; font-size: 11.5px; }
+      .status-strip { padding: 0 8px; }
+      .metric-item { padding: 2px 7px; font-size: 11.5px; }
+      .chat-feed { padding: 10px 8px 12px; gap: 10px; }
+      .avatar { width: 24px; height: 24px; font-size: 10px; }
+      .bubble-wrap { max-width: calc(100% - 34px); }
+      .bubble { padding: 8px 10px; }
+      .file-card { flex-wrap: wrap; gap: 8px; }
+      .file-actions { width: 100%; justify-content: flex-end; }
+      .composer { padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+      .chat-input { font-size: 15px; min-height: 38px; }
+      .input-btn-sq { height: 38px; min-width: 38px; padding: 0 10px; }
       .grid-2 { grid-template-columns: 1fr; }
-      .result-file-tag { max-width: 120px; }
+      .result-file-tag { max-width: 110px; }
+      .modal-mask { padding: 6px; }
     }
   </style>
 </head>
@@ -660,11 +956,13 @@
     <!-- 顶栏 -->
     <header class="topbar">
       <div class="topbar-left">
-        <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-          <path d="M8 10h8"></path>
-          <path d="M8 13h5"></path>
-        </svg>
+        <span class="brand-badge">
+          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            <path d="M8 10h8"></path>
+            <path d="M8 13h5"></path>
+          </svg>
+        </span>
         <h1 data-i18n="app.title">秦岭 MCP 移动控制台</h1>
       </div>
       <div class="topbar-actions">
@@ -709,9 +1007,10 @@
       </div>
     </div>
 
-    <!-- ==================== 上方主体：双分页标签（日志 / 结果） ==================== -->
-    <section class="stage-wrap">
-      <div class="tab-bar">
+    <!-- ==================== 主工作台（窄屏双 Tab / 宽屏左右双栏） ==================== -->
+    <main class="workspace" id="workspace">
+      <!-- 仅手机/竖屏 PAD 显示的双分页栏 -->
+      <div class="mobile-tab-bar">
         <div class="tab-group" role="tablist">
           <button id="tabBtnLog" class="tab-btn active" type="button" role="tab" aria-selected="true">
             <span data-i18n="tab.log">日志</span>
@@ -722,59 +1021,85 @@
             <span id="badgeResult" class="tab-pill tab-pill-ok" style="display:none;"></span>
           </button>
         </div>
-
-        <!-- 同行右侧：结果页激活时直接提供文件名、新窗口与下载按钮 -->
-        <div class="tab-tools" id="resultTools" style="display:none;">
-          <span class="result-file-tag" id="resultFileTag" title="">—</span>
-          <button id="btnResultOpenExt" class="btn btn-sm" type="button" style="display:none;" data-i18n="btn.open">新窗口</button>
-          <button id="btnResultDownload" class="btn btn-sm btn-primary" type="button" style="display:none;" data-i18n="btn.download">下载</button>
+        <div class="tab-tools" id="resultToolsMobile" style="display:none;">
+          <span class="result-file-tag" id="resultFileTagMobile" title="">—</span>
+          <button id="btnResultOpenExtMobile" class="btn btn-sm" type="button" style="display:none;" data-i18n="btn.open">新窗口</button>
+          <button id="btnResultDownloadMobile" class="btn btn-sm btn-primary" type="button" style="display:none;" data-i18n="btn.download">下载</button>
         </div>
       </div>
 
-      <!-- Page 1: 日志页（对话与实时过程日志） -->
-      <div id="paneLog" class="tab-pane active" role="tabpanel">
-        <div class="chat-feed" id="chatFeed"></div>
-      </div>
+      <div class="split-stage" id="splitStage">
+        <!-- 左栏：对话流 + 底部输入区 -->
+        <section class="chat-col">
+          <div class="pane-head">
+            <span class="pane-head-title">
+              <span data-i18n="pane.chat">对话与过程日志</span>
+              <span id="badgeLogDesktop" class="tab-pill" style="display:none;"></span>
+            </span>
+          </div>
 
-      <!-- Page 2: 结果页（直接打开呈现结果文件） -->
-      <div id="paneResult" class="tab-pane" role="tabpanel">
-        <div class="result-viewport" id="resultViewport">
-          <div class="result-empty">—</div>
-        </div>
-      </div>
-    </section>
+          <div id="paneLog" class="tab-pane active" role="tabpanel">
+            <div class="chat-feed" id="chatFeed"></div>
+          </div>
 
-    <!-- ==================== 下方固定：语音 + 文字输入区 ==================== -->
-    <footer class="composer">
-      <div class="toast-bar" id="toastBar"></div>
-      <div class="quick-bar">
-        <div class="quick-chips">
-          <button class="chip" type="button" data-cmd="/巡检" data-i18n="chip.health">/巡检</button>
-          <button class="chip" type="button" data-cmd="/总览" data-i18n="chip.overview">/总览</button>
-          <button class="chip" type="button" data-cmd="/服务" data-i18n="chip.services">/服务</button>
-          <button class="chip" type="button" data-cmd="/工具" data-i18n="chip.tools">/工具</button>
-          <button class="chip" type="button" data-cmd="/帮助" data-i18n="chip.help">/帮助</button>
-        </div>
-        <select id="selFormat" class="ctrl-select" style="height:24px;font-size:12px;" aria-label="Output format">
-          <option value="html">HTML</option>
-          <option value="pdf">PDF</option>
-          <option value="docx">Word</option>
-          <option value="none" data-i18n="fmt.none">仅文字</option>
-        </select>
+          <footer class="composer">
+            <div class="toast-bar" id="toastBar"></div>
+            <div class="quick-bar">
+              <div class="quick-chips">
+                <button class="chip chip-reset" type="button" data-cmd="/新对话" data-i18n="chip.reset">/新对话</button>
+                <button class="chip" type="button" data-cmd="/巡检" data-i18n="chip.health">/巡检</button>
+                <button class="chip" type="button" data-cmd="/总览" data-i18n="chip.overview">/总览</button>
+                <button class="chip" type="button" data-cmd="/服务" data-i18n="chip.services">/服务</button>
+                <button class="chip" type="button" data-cmd="/工具" data-i18n="chip.tools">/工具</button>
+                <button class="chip" type="button" data-cmd="/帮助" data-i18n="chip.help">/帮助</button>
+              </div>
+              <select id="selFormat" class="ctrl-select" style="height:24px;font-size:12px;" aria-label="Output format">
+                <option value="html">HTML</option>
+                <option value="pdf">PDF</option>
+                <option value="docx">Word</option>
+                <option value="none" data-i18n="fmt.none">仅文字</option>
+              </select>
+            </div>
+            <div class="input-row">
+              <button id="btnVoice" class="btn input-btn-sq" type="button" data-i18n-title="btn.voice" title="语音输入">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                  <line x1="12" y1="19" x2="12" y2="23"></line>
+                  <line x1="8" y1="23" x2="16" y2="23"></line>
+                </svg>
+              </button>
+              <textarea id="chatInput" class="chat-input" rows="1" data-i18n-placeholder="ph.input" placeholder="输入或语音说出指令..."></textarea>
+              <button id="btnSend" class="btn btn-primary input-btn-sq" type="button" data-i18n="btn.send">发送</button>
+            </div>
+          </footer>
+        </section>
+
+        <!-- 宽屏中间拖拽调宽分隔轨 -->
+        <div class="split-resizer" id="splitResizer" data-i18n-title="resizer.tip" title="拖拽调整宽度，双击复位"></div>
+
+        <!-- 右栏：结果直览区 -->
+        <section class="result-col">
+          <div class="pane-head">
+            <span class="pane-head-title">
+              <span data-i18n="pane.result">结果直览</span>
+              <span id="badgeResultDesktop" class="tab-pill tab-pill-ok" style="display:none;"></span>
+            </span>
+            <div class="tab-tools" id="resultTools" style="display:none;">
+              <span class="result-file-tag" id="resultFileTag" title="">—</span>
+              <button id="btnResultOpenExt" class="btn btn-sm" type="button" style="display:none;" data-i18n="btn.open">新窗口</button>
+              <button id="btnResultDownload" class="btn btn-sm btn-primary" type="button" style="display:none;" data-i18n="btn.download">下载</button>
+            </div>
+          </div>
+
+          <div id="paneResult" class="tab-pane" role="tabpanel">
+            <div class="result-viewport" id="resultViewport">
+              <div class="result-empty">—</div>
+            </div>
+          </div>
+        </section>
       </div>
-      <div class="input-row">
-        <button id="btnVoice" class="btn input-btn-sq" type="button" data-i18n-title="btn.voice" title="语音输入">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-            <line x1="12" y1="19" x2="12" y2="23"></line>
-            <line x1="8" y1="23" x2="16" y2="23"></line>
-          </svg>
-        </button>
-        <textarea id="chatInput" class="chat-input" rows="1" data-i18n-placeholder="ph.input" placeholder="输入或语音说出指令..."></textarea>
-        <button id="btnSend" class="btn btn-primary input-btn-sq" type="button" data-i18n="btn.send">发送</button>
-      </div>
-    </footer>
+    </main>
   </div>
 
   <!-- 历史信息查询弹窗 -->
@@ -795,7 +1120,7 @@
           <button id="btnSyncRemote" class="btn" type="button" data-i18n="btn.syncPc">拉取电脑历史</button>
           <button id="btnClearHistory" class="btn btn-danger" type="button" data-i18n="btn.clearLocal">清空本地</button>
         </div>
-        <div style="flex:1;min-height:0;overflow:auto;border:var(--border);border-radius:6px;">
+        <div class="hist-table-wrap">
           <table>
             <thead>
               <tr>
@@ -894,7 +1219,10 @@
     /* ==================== 1. 多语言字典 (zh-CN / en-US / ru-RU) ==================== */
     const I18N_DICT = {
       "zh-CN": {
-        "app.title": "秦岭 MCP 移动控制台",
+        "app.title": "秦岭 MCP 控制台",
+        "pane.chat": "对话与过程日志",
+        "pane.result": "结果直览",
+        "resizer.tip": "拖拽调整宽度，双击复位",
         "tab.log": "日志",
         "tab.result": "结果",
         "btn.history": "历史",
@@ -915,6 +1243,7 @@
         "btn.cancel": "取消",
         "btn.saveConnect": "保存并连接",
         "btn.confirm": "确认",
+        "chip.reset": "/新对话",
         "chip.health": "/巡检",
         "chip.overview": "/总览",
         "chip.services": "/服务",
@@ -962,7 +1291,10 @@
         "confirm.resetCfg": "清除本地连接配置与密钥？"
       },
       "en-US": {
-        "app.title": "Qinling MCP Mobile",
+        "app.title": "Qinling MCP Console",
+        "pane.chat": "Chat & Process Logs",
+        "pane.result": "Result Preview",
+        "resizer.tip": "Drag to resize, double-click to reset",
         "tab.log": "Logs",
         "tab.result": "Result",
         "btn.history": "History",
@@ -983,6 +1315,7 @@
         "btn.cancel": "Cancel",
         "btn.saveConnect": "Save & Connect",
         "btn.confirm": "Confirm",
+        "chip.reset": "/reset",
         "chip.health": "/health",
         "chip.overview": "/overview",
         "chip.services": "/services",
@@ -1030,7 +1363,10 @@
         "confirm.resetCfg": "Clear locally saved credentials and secret?"
       },
       "ru-RU": {
-        "app.title": "Мобильная консоль MCP",
+        "app.title": "Консоль Qinling MCP",
+        "pane.chat": "Чат и журнал",
+        "pane.result": "Просмотр отчёта",
+        "resizer.tip": "Перетащите для ширины, двойной клик — сброс",
         "tab.log": "Журнал",
         "tab.result": "Результат",
         "btn.history": "История",
@@ -1051,6 +1387,7 @@
         "btn.cancel": "Отмена",
         "btn.saveConnect": "Сохранить",
         "btn.confirm": "Подтвердить",
+        "chip.reset": "/reset",
         "chip.health": "/health",
         "chip.overview": "/overview",
         "chip.services": "/services",
@@ -1400,9 +1737,23 @@
     }
 
     /* ==================== 5. 分页标签切换与结果页直览 ==================== */
+    function isDesktopSplit() {
+      return window.innerWidth >= 960;
+    }
+
+    function syncResultToolbarVisibility() {
+      const hasRes = Boolean(state.currentResult);
+      const isResultTab = state.activeTab === "result";
+      const deskTools = document.getElementById("resultTools");
+      const mobTools = document.getElementById("resultToolsMobile");
+      if (deskTools) deskTools.style.display = hasRes ? "flex" : "none";
+      if (mobTools) mobTools.style.display = (!isDesktopSplit() && isResultTab && hasRes) ? "flex" : "none";
+    }
+
     function switchTab(tab) {
       state.activeTab = tab === "result" ? "result" : "log";
       const isLog = state.activeTab === "log";
+      const ws = document.getElementById("workspace");
 
       document.getElementById("tabBtnLog").classList.toggle("active", isLog);
       document.getElementById("tabBtnLog").setAttribute("aria-selected", String(isLog));
@@ -1411,7 +1762,10 @@
 
       document.getElementById("paneLog").classList.toggle("active", isLog);
       document.getElementById("paneResult").classList.toggle("active", !isLog);
-      document.getElementById("resultTools").style.display = !isLog && state.currentResult ? "flex" : "none";
+      if (ws) {
+        ws.classList.toggle("mode-result", !isLog && !isDesktopSplit());
+      }
+      syncResultToolbarVisibility();
 
       if (isLog) {
         scrollFeedBottom();
@@ -1420,24 +1774,30 @@
 
     function updateTabBadges() {
       const working = state.messages.find((m) => m.role === "pc" && m.status === "working");
-      const badgeLog = document.getElementById("badgeLog");
-      if (working) {
-        badgeLog.textContent = `${working.percent || 5}%`;
-        badgeLog.style.display = "inline-flex";
-      } else {
-        badgeLog.style.display = "none";
-      }
+      ["badgeLog", "badgeLogDesktop"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (working) {
+          el.textContent = `${working.percent || 5}%`;
+          el.style.display = "inline-flex";
+        } else {
+          el.style.display = "none";
+        }
+      });
 
-      const badgeRes = document.getElementById("badgeResult");
-      if (state.currentResult && state.currentResult.fileMeta) {
-        badgeRes.textContent = (state.currentResult.fileMeta.format || "TXT").toUpperCase();
-        badgeRes.style.display = "inline-flex";
-      } else if (state.currentResult) {
-        badgeRes.textContent = "TXT";
-        badgeRes.style.display = "inline-flex";
-      } else {
-        badgeRes.style.display = "none";
-      }
+      const resLabel = state.currentResult && state.currentResult.fileMeta
+        ? (state.currentResult.fileMeta.format || "TXT").toUpperCase()
+        : (state.currentResult ? "TXT" : "");
+      ["badgeResult", "badgeResultDesktop"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (resLabel) {
+          el.textContent = resLabel;
+          el.style.display = "inline-flex";
+        } else {
+          el.style.display = "none";
+        }
+      });
     }
 
     function revokeActiveBlobUrl() {
@@ -1491,14 +1851,16 @@
     async function renderResultPane(res) {
       revokeActiveBlobUrl();
       const vp = document.getElementById("resultViewport");
-      const tools = document.getElementById("resultTools");
-      const tag = document.getElementById("resultFileTag");
-      const btnOpen = document.getElementById("btnResultOpenExt");
-      const btnDl = document.getElementById("btnResultDownload");
+      const tags = [document.getElementById("resultFileTag"), document.getElementById("resultFileTagMobile")].filter(Boolean);
+      const openBtns = [document.getElementById("btnResultOpenExt"), document.getElementById("btnResultOpenExtMobile")].filter(Boolean);
+      const dlBtns = [document.getElementById("btnResultDownload"), document.getElementById("btnResultDownloadMobile")].filter(Boolean);
 
       if (!res) {
         vp.innerHTML = `<div class="result-empty">—</div>`;
-        tools.style.display = "none";
+        tags.forEach((el) => { el.textContent = "—"; el.title = ""; });
+        openBtns.forEach((el) => { el.style.display = "none"; });
+        dlBtns.forEach((el) => { el.style.display = "none"; });
+        syncResultToolbarVisibility();
         return;
       }
 
@@ -1507,18 +1869,19 @@
       const fmt = ((rec && rec.format) || (meta && meta.format) || (meta && meta.filename && meta.filename.split(".").pop()) || "").toLowerCase();
 
       if (rec && rec.blob) {
-        tag.textContent = `${rec.filename} (${formatBytes(rec.size)})`;
-        tag.title = rec.filename;
-        btnDl.style.display = "inline-flex";
-        btnOpen.style.display = (fmt === "html" || fmt === "pdf") ? "inline-flex" : "none";
+        const label = `${rec.filename} (${formatBytes(rec.size)})`;
+        tags.forEach((el) => { el.textContent = label; el.title = rec.filename; });
+        dlBtns.forEach((el) => { el.style.display = "inline-flex"; });
+        const canOpen = (fmt === "html" || fmt === "pdf") ? "inline-flex" : "none";
+        openBtns.forEach((el) => { el.style.display = canOpen; });
       } else {
-        tag.textContent = res.title || "—";
-        tag.title = res.title || "";
-        btnDl.style.display = "none";
-        btnOpen.style.display = "none";
+        const label = res.title || "—";
+        tags.forEach((el) => { el.textContent = label; el.title = res.title || ""; });
+        dlBtns.forEach((el) => { el.style.display = "none"; });
+        openBtns.forEach((el) => { el.style.display = "none"; });
       }
 
-      tools.style.display = state.activeTab === "result" ? "flex" : "none";
+      syncResultToolbarVisibility();
       vp.innerHTML = "";
 
       if (rec && rec.blob && fmt === "html") {
@@ -1568,8 +1931,8 @@
 
       if (res.text) {
         const textCard = document.createElement("div");
-        textCard.className = "result-text-card";
-        textCard.textContent = res.text;
+        textCard.className = "result-text-card md-body";
+        textCard.innerHTML = renderMarkdown(res.text);
         docWrap.appendChild(textCard);
       } else if (!rec) {
         const empty = document.createElement("div");
@@ -1597,6 +1960,122 @@
       return String(str == null ? "" : str).replace(/[&<>"']/g, (m) => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
       }[m]));
+    }
+
+    function renderInlineMd(escapedLine) {
+      let s = escapedLine;
+      const codes = [];
+      s = s.replace(/`([^`\n]+)`/g, (_, code) => {
+        codes.push(`<code>${code}</code>`);
+        return `\u0000C${codes.length - 1}\u0000`;
+      });
+      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+      s = s.replace(/(^|[\s(（【])\*([^*\s][^*]*?)\*(?=[\s).,，。；：！？】]|$)/g, "$1<em>$2</em>");
+      return s.replace(/\u0000C(\d+)\u0000/g, (_, idx) => codes[Number(idx)] || "");
+    }
+
+    function renderMarkdown(rawText) {
+      const src = String(rawText == null ? "" : rawText).replace(/\r\n?/g, "\n");
+      if (!src.trim()) return "";
+
+      const codeBlocks = [];
+      const text = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, _lang, body) => {
+        codeBlocks.push(`<pre><code>${escapeHtml(body.replace(/\n$/, ""))}</code></pre>`);
+        return `\n\u0000B${codeBlocks.length - 1}\u0000\n`;
+      });
+
+      const lines = text.split("\n");
+      const out = [];
+      let i = 0;
+
+      const isTableSep = (line) => /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(line);
+      const splitRow = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => renderInlineMd(escapeHtml(c.trim())));
+
+      while (i < lines.length) {
+        const line = lines[i];
+        const trimmed = line.trim();
+
+        if (!trimmed) {
+          i += 1;
+          continue;
+        }
+        const blockMatch = trimmed.match(/^\u0000B(\d+)\u0000$/);
+        if (blockMatch) {
+          out.push(codeBlocks[Number(blockMatch[1])] || "");
+          i += 1;
+          continue;
+        }
+        if (/^([-*_]){3,}$/.test(trimmed)) {
+          out.push("<hr />");
+          i += 1;
+          continue;
+        }
+        const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+        if (hMatch) {
+          const lvl = hMatch[1].length;
+          out.push(`<h${lvl}>${renderInlineMd(escapeHtml(hMatch[2]))}</h${lvl}>`);
+          i += 1;
+          continue;
+        }
+        if (trimmed.startsWith(">")) {
+          const qLines = [];
+          while (i < lines.length && lines[i].trim().startsWith(">")) {
+            qLines.push(renderInlineMd(escapeHtml(lines[i].trim().replace(/^>\s?/, ""))));
+            i += 1;
+          }
+          out.push(`<blockquote>${qLines.join("<br />")}</blockquote>`);
+          continue;
+        }
+        if (trimmed.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+          const headers = splitRow(lines[i]);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+            rows.push(splitRow(lines[i]));
+            i += 1;
+          }
+          const ths = headers.map((h) => `<th>${h}</th>`).join("");
+          const trs = rows.map((r) => `<tr>${headers.map((_, idx) => `<td>${r[idx] || ""}</td>`).join("")}</tr>`).join("");
+          out.push(`<div class="md-table-wrap"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
+          continue;
+        }
+        if (/^\s*[-*•]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+            items.push(`<li>${renderInlineMd(escapeHtml(lines[i].replace(/^\s*[-*•]\s+/, "")))}</li>`);
+            i += 1;
+          }
+          out.push(`<ul>${items.join("")}</ul>`);
+          continue;
+        }
+        if (/^\s*\d+[.)]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+            items.push(`<li>${renderInlineMd(escapeHtml(lines[i].replace(/^\s*\d+[.)]\s+/, "")))}</li>`);
+            i += 1;
+          }
+          out.push(`<ol>${items.join("")}</ol>`);
+          continue;
+        }
+        const pLines = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() &&
+          !/^\u0000B\d+\u0000$/.test(lines[i].trim()) &&
+          !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+          !/^([-*_]){3,}$/.test(lines[i].trim()) &&
+          !lines[i].trim().startsWith(">") &&
+          !/^\s*[-*•]\s+/.test(lines[i]) &&
+          !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+          !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))
+        ) {
+          pLines.push(renderInlineMd(escapeHtml(lines[i])));
+          i += 1;
+        }
+        out.push(`<p>${pLines.join("<br />")}</p>`);
+      }
+      return out.join("");
     }
 
     function formatClock(tsMs) {
@@ -1743,7 +2222,8 @@
 
           if (m.text) {
             const textEl = document.createElement("div");
-            textEl.textContent = m.text;
+            textEl.className = "md-body";
+            textEl.innerHTML = renderMarkdown(m.text);
             bubble.appendChild(textEl);
           }
 
@@ -2365,14 +2845,14 @@
     document.getElementById("tabBtnLog").addEventListener("click", () => switchTab("log"));
     document.getElementById("tabBtnResult").addEventListener("click", () => switchTab("result"));
 
-    // 结果页顶栏「新窗口」与「下载」按钮
-    document.getElementById("btnResultDownload").addEventListener("click", () => {
+    // 结果页顶栏「新窗口」与「下载」按钮（桌面端与移动端同步绑定）
+    function handleResultDownload() {
       if (state.currentResult && state.currentResult.fileRecord) {
         const rec = state.currentResult.fileRecord;
         downloadBlob(rec.blob, rec.filename);
       }
-    });
-    document.getElementById("btnResultOpenExt").addEventListener("click", () => {
+    }
+    function handleResultOpenExt() {
       if (state.currentResult && state.currentResult.fileRecord) {
         const rec = state.currentResult.fileRecord;
         const url = URL.createObjectURL(rec.blob);
@@ -2380,7 +2860,66 @@
         if (!w) downloadBlob(rec.blob, rec.filename);
         setTimeout(() => URL.revokeObjectURL(url), 60000);
       }
+    }
+    ["btnResultDownload", "btnResultDownloadMobile"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("click", handleResultDownload);
     });
+    ["btnResultOpenExt", "btnResultOpenExtMobile"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("click", handleResultOpenExt);
+    });
+
+    // 宽屏双栏拖拽调宽 + 双击复位 + 持久化
+    const STORAGE_KEY_SPLIT = "rc_proto_split_w_v1";
+    function initSplitResizer() {
+      const resizer = document.getElementById("splitResizer");
+      const stage = document.getElementById("splitStage");
+      if (!resizer || !stage) return;
+
+      const saved = parseFloat(localStorage.getItem(STORAGE_KEY_SPLIT) || "");
+      if (!Number.isNaN(saved) && saved >= 30 && saved <= 68) {
+        document.documentElement.style.setProperty("--chat-pane-w", `${saved}%`);
+      }
+
+      let dragging = false;
+      const applyWidth = (clientX) => {
+        const rect = stage.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = Math.max(30, Math.min(68, ((clientX - rect.left) / rect.width) * 100));
+        const rounded = Math.round(pct * 10) / 10;
+        document.documentElement.style.setProperty("--chat-pane-w", `${rounded}%`);
+        localStorage.setItem(STORAGE_KEY_SPLIT, String(rounded));
+      };
+
+      resizer.addEventListener("mousedown", (e) => {
+        if (!isDesktopSplit()) return;
+        dragging = true;
+        resizer.classList.add("dragging");
+        document.body.classList.add("resizing-split");
+        document.body.style.userSelect = "none";
+        e.preventDefault();
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (dragging) applyWidth(e.clientX);
+      });
+      window.addEventListener("mouseup", () => {
+        if (!dragging) return;
+        dragging = false;
+        resizer.classList.remove("dragging");
+        document.body.classList.remove("resizing-split");
+        document.body.style.userSelect = "";
+      });
+      resizer.addEventListener("dblclick", () => {
+        document.documentElement.style.setProperty("--chat-pane-w", "46%");
+        localStorage.setItem(STORAGE_KEY_SPLIT, "46");
+      });
+      window.addEventListener("resize", () => {
+        const ws = document.getElementById("workspace");
+        if (ws) ws.classList.toggle("mode-result", state.activeTab === "result" && !isDesktopSplit());
+        syncResultToolbarVisibility();
+      });
+    }
 
     document.getElementById("langSelect").addEventListener("change", (e) => {
       currentLang = e.target.value;
@@ -2531,6 +3070,7 @@
 
     /* ==================== 11. 初始化启动 ==================== */
     (async function boot() {
+      initSplitResizer();
       initVoiceInput();
       await localDb.init();
       state.messages = await localDb.getAllMsgs();

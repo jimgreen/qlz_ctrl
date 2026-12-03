@@ -503,7 +503,7 @@ class TaskHistoryStore:
         limit: int = 30,
         client_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        safe_limit = max(1, min(int(limit), 100))
+        safe_limit = max(1, min(int(limit), 2048))
         kw = (keyword or "").strip()
         conds: List[str] = []
         args: List[Any] = []
@@ -524,7 +524,7 @@ class TaskHistoryStore:
                        reply_text, progress_json, file_id, filename, mime, file_size, sha256
                 FROM tasks
                 {where_sql}
-                ORDER BY created_ts DESC
+                ORDER BY created_ts DESC, rowid DESC
                 LIMIT ?
                 """,
                 tuple(args),

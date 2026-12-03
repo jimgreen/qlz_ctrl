@@ -26,6 +26,7 @@
     "api_key": "",
     "model": "deepseek-chat",
     "max_turns": 6,
+    "max_history_turns": 1024,
     "timeout_sec": 60
   }
 }

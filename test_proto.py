@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mcp_bridge import QinlingMCPBridge
+from mcp_bridge import PRESET_MCP_MODULES, QinlingMCPBridge, _build_mcp_preset_prompt
 from pc_agent import (
     ClientSessionManager,
     ReplayGuard,
@@ -412,6 +412,121 @@ class TestRemoteControlProto(unittest.TestCase):
         self.assertNotIn("已达到最大工具调用轮数", reply)
         self.assertTrue(any("scada.scada_get_overview" in s for s in steps))
         self.assertTrue(report.sections and len(report.sections[1].table_rows) == 4)
+
+    def test_preset_mcp_modules_cover_all_registered_services(self) -> None:
+        bridge = QinlingMCPBridge(mcp_dir="d:/qinling/mcp", allow_control=False, llm_cfg={"enabled": False})
+        svcs = bridge.invoke_hub_tool("hub_list_services")["services"]
+        registered = {s["name"] for s in svcs}
+        preset = {item["service"] for item in PRESET_MCP_MODULES}
+        self.assertEqual(preset, registered, f"预置模块与已注册服务不一致: 缺少 {registered - preset}")
+
+        prompt = _build_mcp_preset_prompt()
+        for name in registered:
+            self.assertIn(f"service='{name}'", prompt)
+        self.assertIn("fes", prompt)
+        self.assertIn("analysis", prompt)
+
+        tool_names = {t["function"]["name"] for t in bridge._llm_tool_definitions()}
+        self.assertIn("describe_database", tool_names)
+        self.assertIn("list_analysis_files", tool_names)
+
+    def test_per_client_context_memory_persistence_and_reset(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = TaskHistoryStore(Path(tmp) / "history.db")
+            # 模拟 user_a 曾经历过一次 /新对话，再询问新能源情况
+            db.save_task(
+                req_id="old-1", client_id="user_a", user_text="很早以前的问题",
+                output_format="html", status="ok", reply_text="旧回答", progress_logs=[],
+            )
+            db.save_task(
+                req_id="rst-1", client_id="user_a", user_text="/新对话",
+                output_format="html", status="ok", reply_text="已清空", progress_logs=[],
+            )
+            db.save_task(
+                req_id="new-1", client_id="user_a", user_text="当前新能源发电情况如何？",
+                output_format="html", status="ok", reply_text="风电 46.2 kW，光伏 50.28 kW。", progress_logs=[],
+            )
+            db.save_task(
+                req_id="b-1", client_id="user_b", user_text="柴发功率多少？",
+                output_format="html", status="ok", reply_text="柴发 93.53 kW。", progress_logs=[],
+            )
+
+            cfg = {
+                "device_id": "pc01",
+                "topic_prefix": "ctrl",
+                "app_secret": self.secret,
+                "max_skew_sec": 60,
+                "per_client_concurrency": 2,
+                "clients": {},
+                "mcp": {"mcp_dir": "d:/qinling/mcp", "config_path": "", "allow_control": False},
+                "llm": {
+                    "enabled": True,
+                    "base_url": "https://example.invalid/v1",
+                    "api_key": "fake-key",
+                    "model": "fake-model",
+                    "max_turns": 3,
+                    "max_history_turns": 1024,
+                    "timeout_sec": 10,
+                },
+            }
+            mgr = ClientSessionManager(cfg, Path(tmp) / "reports", history_store=db)
+            sa = mgr.get_or_create("user_a")
+            sb = mgr.get_or_create("user_b")
+
+            # 1) 验证默认 1024 轮与重启自动恢复（只恢复 /新对话 之后的记录，且与 user_b 严格隔离）
+            self.assertEqual(sa.mcp_bridge._max_history_turns, 1024)
+            ha = sa.mcp_bridge.get_history_snapshot()
+            hb = sb.mcp_bridge.get_history_snapshot()
+            self.assertEqual(len(ha), 2)
+            self.assertEqual(ha[0]["content"], "当前新能源发电情况如何？")
+            self.assertIn("46.2 kW", ha[1]["content"])
+            self.assertEqual(len(hb), 2)
+            self.assertEqual(hb[0]["content"], "柴发功率多少？")
+
+            # 2) 验证 user_a 追问时，LLM 收到的 messages 完整携带上一轮上下文
+            captured: list[dict] = []
+
+            class _FakeResp:
+                def raise_for_status(self) -> None:
+                    return None
+
+                def json(self) -> dict:
+                    return {"choices": [{"message": {"role": "assistant", "content": "承接上文：新能源合计 96.48 kW。"}}]}
+
+            class _FakeClient:
+                def __init__(self, *args, **kwargs) -> None:
+                    pass
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args) -> None:
+                    return None
+
+                def post(self, url, headers=None, json=None):
+                    captured.append(json)
+                    return _FakeResp()
+
+            with patch("httpx.Client", _FakeClient):
+                reply, _, _ = sa.mcp_bridge.handle_chat("那它们加起来一共多少？")
+
+            self.assertIn("96.48", reply)
+            sent_msgs = captured[0]["messages"]
+            self.assertEqual(sent_msgs[1]["role"], "user")
+            self.assertEqual(sent_msgs[1]["content"], "当前新能源发电情况如何？")
+            self.assertEqual(sent_msgs[2]["role"], "assistant")
+            self.assertEqual(sent_msgs[3]["content"], "那它们加起来一共多少？")
+            # 已追加到 user_a 历史中（共 2 轮 = 4 条），且不影响 user_b
+            self.assertEqual(len(sa.mcp_bridge.get_history_snapshot()), 4)
+            self.assertEqual(len(sb.mcp_bridge.get_history_snapshot()), 2)
+
+            # 3) 验证 /新对话 清空 user_a 上下文但不影响 user_b
+            rst_reply, _, _ = sa.mcp_bridge.handle_chat("/新对话")
+            self.assertIn("已清空", rst_reply)
+            self.assertEqual(len(sa.mcp_bridge.get_history_snapshot()), 0)
+            self.assertEqual(len(sb.mcp_bridge.get_history_snapshot()), 2)
 
 
 if __name__ == "__main__":
