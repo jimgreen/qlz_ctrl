@@ -337,6 +337,7 @@ class ClientSession:
         self.active_tasks = 0
         self._lock = threading.Lock()
         self._active_cancels: Dict[str, threading.Event] = {}
+        self._active_steers: Dict[str, List[str]] = {}
 
         base = f"{topic_prefix}/{device_id}"
         if scoped_topics:
@@ -366,11 +367,36 @@ class ClientSession:
         ev = threading.Event()
         with self._lock:
             self._active_cancels[req_id] = ev
+            self._active_steers[req_id] = []
         return ev
 
     def unregister_cancel(self, req_id: str) -> None:
         with self._lock:
             self._active_cancels.pop(req_id, None)
+            self._active_steers.pop(req_id, None)
+
+    def get_steers(self, req_id: str) -> List[str]:
+        with self._lock:
+            return list(self._active_steers.get(req_id, []))
+
+    def steer_task(self, text: str, target_req_id: Optional[str] = None) -> Tuple[bool, str, str]:
+        """向当前客户端运行中的任务注入运行中补充/修正指令（严格按客户端隔离）。"""
+        clean = (text or "").strip()
+        if not clean:
+            return False, "none", ""
+        with self._lock:
+            if target_req_id and target_req_id in self._active_cancels:
+                matched_rid = target_req_id
+            elif self._active_cancels:
+                matched_rid = next(iter(self._active_cancels.keys()))
+            else:
+                return False, "none", ""
+        ok, mode = self.mcp_bridge.steer_active(clean)
+        if ok:
+            with self._lock:
+                if matched_rid in self._active_steers:
+                    self._active_steers[matched_rid].append(clean)
+        return ok, mode, matched_rid
 
     def cancel_tasks(self, target_req_id: Optional[str] = None) -> List[str]:
         """中止当前客户端指定或全部运行中的任务（仅影响本客户端）。"""
@@ -916,6 +942,37 @@ class RemoteControlAgent:
             )
             return
 
+        # 高优先级运行中修正/补充通道：绕过并发槽限制，实时热注入到当前客户端正在执行的任务
+        if parsed["action"] == "steer":
+            steer_text = str(parsed["params"].get("text") or "").strip()
+            target_rid = str(parsed["params"].get("target_req_id") or "").strip() or None
+            injected, mode, matched_rid = session.steer_task(steer_text, target_req_id=target_rid)
+            LOGGER.info(
+                "收到运行中插入指令 client=%s target=%s injected=%s mode=%s text=%s",
+                session.client_id,
+                matched_rid or target_rid,
+                injected,
+                mode,
+                steer_text[:60],
+            )
+            if injected and matched_rid:
+                self._emit_progress(
+                    session,
+                    matched_rid,
+                    900 + int(time.time() % 90),
+                    "steer",
+                    f"已插入补充/修正指令（{mode}）: {steer_text[:80]}",
+                    35,
+                )
+            self._publish_resp(
+                session,
+                req_id,
+                0,
+                "ok",
+                {"injected": injected, "mode": mode, "target_req_id": matched_rid},
+            )
+            return
+
         # 每个客户端独立并发配额，防止单客户端洪峰拖垮其他客户端
         if not session.try_acquire():
             LOGGER.warning("客户端并发超限 client=%s req_id=%s", session.client_id, req_id)
@@ -953,7 +1010,7 @@ class RemoteControlAgent:
 
             handler = ACTION_HANDLERS.get(action)
             if handler is None:
-                available = sorted(list(ACTION_HANDLERS.keys()) + ["chat", "cancel", "history_list", "history_fetch_file"])
+                available = sorted(list(ACTION_HANDLERS.keys()) + ["chat", "cancel", "steer", "history_list", "history_fetch_file"])
                 self._publish_resp(session, req_id, 404, f"unknown action: {action}", {"available": available})
                 return
 
@@ -1024,10 +1081,12 @@ class RemoteControlAgent:
                 cancel_event=cancel_event,
             )
 
+        steers = session.get_steers(req_id)
+        stored_prompt = user_text if not steers else (user_text + "\n" + "\n".join(f"↳ {s}" for s in steers))
         self.history.save_task(
             req_id=req_id,
             client_id=session.client_id,
-            user_text=user_text,
+            user_text=stored_prompt,
             output_format=effective_format,
             status="ok",
             reply_text=reply_text,
@@ -1041,6 +1100,7 @@ class RemoteControlAgent:
             "steps": steps,
             "output_format": effective_format,
             "engine": used_engine,
+            "steers": steers,
         }
         if file_meta:
             resp_data["file"] = {

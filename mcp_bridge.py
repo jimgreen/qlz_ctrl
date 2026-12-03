@@ -461,6 +461,9 @@ class AntigravitySessionRunner:
         self._active_cid: str = ""
         self._active_resp: Any = None
         self._aborted_by_user: bool = False
+        self._running: bool = False
+        self._steer_requested: bool = False
+        self._pending_steers: List[str] = []
         self._turn_tool_calls: int = 0
         self._soft_tool_budget: int = max(2, int(self.bridge.llm_cfg.get("soft_tool_budget", 4)))
 
@@ -743,38 +746,97 @@ class AntigravitySessionRunner:
 
         tool_trace_rows: List[List[str]] = []
         text_parts: List[str] = []
-        resp = await agent.chat(user_text)
-        self._active_resp = resp
+        current_prompt = user_text
         idx = 0
-        try:
-            async for chunk in resp.chunks:
-                if isinstance(chunk, ToolCall):
-                    idx += 1
-                    tname = str(getattr(chunk, "name", "") or "tool")
-                    targs = getattr(chunk, "args", None) or getattr(chunk, "arguments", None) or {}
-                    label = tname
-                    if tname == "hub_call_tool" and isinstance(targs, dict) and targs.get("service"):
-                        tn = targs.get("target_tool") or targs.get("tool_name")
-                        if tn:
-                            label = f"{targs['service']}.{tn}"
-                    pct = min(82, 28 + idx * 8)
-                    report_step("tool_call", f"Antigravity 调用: {label}", pct)
-                    tool_trace_rows.append([
-                        str(idx),
-                        label,
-                        "已调用",
-                        _truncate_json(targs, 160).replace("\n", " "),
-                    ])
-                elif isinstance(chunk, Text):
-                    if chunk.text:
-                        text_parts.append(chunk.text)
-        finally:
-            if self._active_resp is resp:
-                self._active_resp = None
+        max_steers = 8
+        steer_count = 0
+
+        while True:
+            text_parts = []
+            resp = await agent.chat(current_prompt)
+            with self._fut_lock:
+                self._active_resp = resp
+                # 若在 await agent.chat 建立期间刚好收到插队转向，立即取消新流进入修正回合
+                if self._steer_requested:
+                    try:
+                        await resp.cancel()
+                    except Exception:
+                        pass
+            try:
+                async for chunk in resp.chunks:
+                    if self._steer_requested:
+                        break
+                    if isinstance(chunk, ToolCall):
+                        idx += 1
+                        tname = str(getattr(chunk, "name", "") or "tool")
+                        targs = getattr(chunk, "args", None) or getattr(chunk, "arguments", None) or {}
+                        label = tname
+                        if tname == "hub_call_tool" and isinstance(targs, dict) and targs.get("service"):
+                            tn = targs.get("target_tool") or targs.get("tool_name")
+                            if tn:
+                                label = f"{targs['service']}.{tn}"
+                        pct = min(82, 28 + idx * 8)
+                        report_step("tool_call", f"Antigravity 调用: {label}", pct)
+                        tool_trace_rows.append([
+                            str(idx),
+                            label,
+                            "已调用",
+                            _truncate_json(targs, 160).replace("\n", " "),
+                        ])
+                    elif isinstance(chunk, Text):
+                        if chunk.text:
+                            text_parts.append(chunk.text)
+            except asyncio.CancelledError:
+                if not self._steer_requested:
+                    raise
+            except Exception:
+                if not self._steer_requested:
+                    raise
+            finally:
+                with self._fut_lock:
+                    if self._active_resp is resp:
+                        self._active_resp = None
+
+            with self._fut_lock:
+                pending = list(self._pending_steers) if self._steer_requested else []
+                self._pending_steers.clear()
+                self._steer_requested = False
+
+            if pending and steer_count < max_steers:
+                steer_count += 1
+                merged_steer = "\n".join(pending)
+                report_step("steer", f"Antigravity 收到运行中补充/修正，正在无缝转向: {merged_steer[:80]}", 30)
+                current_prompt = (
+                    "【用户运行中补充/修正指令（请结合刚才已查到的真实数据直接按修正要求执行）】\n"
+                    f"原指令：{user_text}\n"
+                    f"补充/修正：{merged_steer}\n"
+                    "请直接按最新要求输出完整结果。"
+                )
+                continue
+            break
 
         raw_reply = "".join(text_parts).strip()
         workspace_html = self._find_updated_html(before_html)
         return raw_reply, tool_trace_rows, workspace_html
+
+    def steer(self, text: str) -> bool:
+        """线程安全地向正在运行的 Antigravity 任务注入补充/修正指令（保留会话上下文热转向）。"""
+        clean = (text or "").strip()
+        if not clean:
+            return False
+        with self._fut_lock:
+            if not self._running or self._active_fut is None or self._active_fut.done():
+                return False
+            self._pending_steers.append(clean)
+            self._steer_requested = True
+            loop = self._loop
+            resp = self._active_resp
+        if resp is not None and loop is not None and loop.is_running():
+            try:
+                asyncio.run_coroutine_threadsafe(resp.cancel(), loop)
+            except Exception:
+                pass
+        return True
 
     def abort(self) -> bool:
         """线程安全地立即中止当前正在运行的 Antigravity 协程。"""
@@ -804,7 +866,11 @@ class AntigravitySessionRunner:
         _check_cancelled(cancel_event)
         with self._op_lock:
             _check_cancelled(cancel_event)
-            self._aborted_by_user = False
+            with self._fut_lock:
+                self._aborted_by_user = False
+                self._steer_requested = False
+                self._pending_steers.clear()
+                self._running = True
             loop = self._ensure_loop()
             fut = asyncio.run_coroutine_threadsafe(
                 self._chat_async(user_text, system_prompt, report_step),
@@ -843,6 +909,9 @@ class AntigravitySessionRunner:
                 with self._fut_lock:
                     if self._active_fut is fut:
                         self._active_fut = None
+                    self._running = False
+                    self._steer_requested = False
+                    self._pending_steers.clear()
 
     def reset_session(self) -> None:
         with self._op_lock:
@@ -902,6 +971,7 @@ class DeepSeekHarnessSessionRunner:
         self._active_signature: str = ""
         self._aborted_by_user: bool = False
         self._timed_out: bool = False
+        self._running: bool = False
 
     def _read_epoch(self) -> int:
         try:
@@ -1118,6 +1188,26 @@ class DeepSeekHarnessSessionRunner:
         )
         return label, arg_preview
 
+    def steer(self, text: str) -> bool:
+        """原生向正在运行的 DeepSeek Harness 会话收件箱热注入补充/修正指令（不中断进程）。"""
+        clean = (text or "").strip()
+        if not clean:
+            return False
+        with self._harness_lock:
+            if not self._running or self._harness is None or not self._active_sid:
+                return False
+            harness = self._harness
+            sid = self._active_sid
+        try:
+            harness.client.session_prompt(
+                sid,
+                [{"type": "text", "text": f"【用户运行中补充/修正指令】：{clean}"}],
+                time_zone="Asia/Shanghai",
+            )
+            return True
+        except Exception:
+            return False
+
     def abort(self) -> bool:
         """立即中止当前正在运行的 DeepSeek Harness 子进程。"""
         self._aborted_by_user = True
@@ -1182,7 +1272,23 @@ class DeepSeekHarnessSessionRunner:
                 if not isinstance(ev, dict):
                     return
                 ev_type = ev.get("type")
-                if ev_type == "tool/call":
+                if ev_type == "agent/inbox/spliced":
+                    data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+                    inserted = data.get("inserted") if isinstance(data.get("inserted"), list) else []
+                    for item in inserted:
+                        if not isinstance(item, dict):
+                            continue
+                        blocks = item.get("content") if isinstance(item.get("content"), list) else []
+                        txt = "".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict)).strip()
+                        if txt.startswith("【用户运行中补充/修正指令】"):
+                            brief = txt.replace("【用户运行中补充/修正指令】：", "", 1).strip()
+                            try:
+                                report_step("steer", f"DeepSeek Harness 已热接收补充/修正: {brief[:80]}", 30)
+                            except TaskCancelledError:
+                                self._aborted_by_user = True
+                                self._force_close_harness()
+                                return
+                elif ev_type == "tool/call":
                     data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
                     call_idx["n"] += 1
                     label, preview = self._format_tool_label(data.get("name", ""), data.get("arguments"))
@@ -1195,6 +1301,8 @@ class DeepSeekHarnessSessionRunner:
                         return
                     tool_trace_rows.append([str(call_idx["n"]), label, "已调用", preview])
 
+            with self._harness_lock:
+                self._running = True
             try:
                 try:
                     result = session.run(
@@ -1214,6 +1322,8 @@ class DeepSeekHarnessSessionRunner:
                         self._force_close_harness()
                         report_step("starting", "检测到残留会话冲突，正在自动切换全新 DeepSeek 会话自愈...", 20)
                         session = self._ensure_session(system_prompt, report_step)
+                        with self._harness_lock:
+                            self._running = True
                         result = session.run(
                             user_text,
                             on_notification=_on_notification,
@@ -1229,6 +1339,8 @@ class DeepSeekHarnessSessionRunner:
                 self._force_close_harness()
                 raise
             finally:
+                with self._harness_lock:
+                    self._running = False
                 done_event.set()
                 watcher.join(timeout=1.0)
 
@@ -1300,6 +1412,30 @@ class QinlingMCPBridge:
         self._dsh_runner: Optional[DeepSeekHarnessSessionRunner] = None
         self._http_lock = threading.Lock()
         self._active_http_clients: Set[Any] = set()
+        self._steer_lock = threading.Lock()
+        self._openai_running: bool = False
+        self._openai_steers: List[str] = []
+
+    def steer_active(self, text: str) -> Tuple[bool, str]:
+        """
+        向当前客户端正在执行的 Agent 任务实时注入补充/修正指令。
+        返回 (injected, mode)：
+        - ('deepseek_inbox')：DeepSeek Harness 原生收件箱热注入
+        - ('antigravity_resteer')：Google Antigravity 保留会话热转向
+        - ('openai_loop')：OpenAI 兼容多轮工具调用间隙追加
+        """
+        clean = (text or "").strip()
+        if not clean:
+            return False, "none"
+        if self._dsh_runner is not None and self._dsh_runner.steer(clean):
+            return True, "deepseek_inbox"
+        if self._ag_runner is not None and self._ag_runner.steer(clean):
+            return True, "antigravity_resteer"
+        with self._steer_lock:
+            if self._openai_running:
+                self._openai_steers.append(clean)
+                return True, "openai_loop"
+        return False, "none"
 
     def abort_active(self) -> None:
         """立即中断当前会话正在进行的 DeepSeek Harness、Antigravity 协程或 OpenAI 兼容 HTTP 请求。"""
@@ -2384,9 +2520,19 @@ class QinlingMCPBridge:
         with httpx.Client(timeout=timeout_sec) as client:
             with self._http_lock:
                 self._active_http_clients.add(client)
+            with self._steer_lock:
+                self._openai_running = True
+                self._openai_steers.clear()
             try:
                 for turn in range(1, max_turns + 1):
                     _check_cancelled(cancel_event)
+                    with self._steer_lock:
+                        injected_steers = list(self._openai_steers)
+                        self._openai_steers.clear()
+                    if injected_steers:
+                        merged = "\n".join(injected_steers)
+                        report_step("steer", f"收到运行中补充/修正指令: {merged[:80]}", min(75, 20 + turn * 8))
+                        messages.append({"role": "user", "content": f"【用户运行中补充/修正指令】：{merged}"})
                     pct = min(78, 15 + turn * 10)
                     report_step("thinking", f"第 {turn} 轮分析与规划（{model}）...", pct)
 
@@ -2477,6 +2623,9 @@ class QinlingMCPBridge:
                     if not final_answer:
                         final_answer = "已达到最大工具调用轮数，请展开下方本机 MCP 调用轨迹查看执行记录。"
             finally:
+                with self._steer_lock:
+                    self._openai_running = False
+                    self._openai_steers.clear()
                 with self._http_lock:
                     self._active_http_clients.discard(client)
 

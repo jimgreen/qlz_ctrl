@@ -992,6 +992,146 @@ class TestRemoteControlProto(unittest.TestCase):
             self.assertNotEqual(attempts[0], attempts[1])
             self.assertEqual(runner._read_epoch(), 3)
 
+    def test_mid_run_steer_for_deepseek_and_antigravity_isolated(self) -> None:
+        import asyncio
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from google.antigravity.types import Text
+        from mcp_bridge import DeepSeekHarnessSessionRunner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) 验证 DeepSeek Harness 原生 session_prompt 运行中注入
+            bridge_ds = QinlingMCPBridge(
+                llm_cfg={"enabled": True, "engine": "deepseek", "deepseek": {"api_key": "sk-fake", "model": "deepseek-flash"}},
+                client_id="steer-ds",
+                artifact_dir=Path(tmp) / "ds_rep",
+                dsh_sessions_dir=Path(tmp) / "ds_sess",
+            )
+            runner_ds = DeepSeekHarnessSessionRunner(
+                bridge=bridge_ds,
+                client_id="steer-ds",
+                artifact_dir=Path(tmp) / "ds_rep",
+                sessions_dir=Path(tmp) / "ds_sess",
+            )
+            bridge_ds._dsh_runner = runner_ds
+
+            injected_prompts = []
+            started_ev = threading.Event()
+            release_ev = threading.Event()
+
+            class _SteerClient:
+                def session_prompt(self, sid, blocks, time_zone=None):
+                    injected_prompts.append((sid, blocks))
+                    release_ev.set()
+                    return "mid-steer-1"
+
+            class _SlowSession:
+                def run(self, text, on_notification=None, time_zone=None):
+                    started_ev.set()
+                    release_ev.wait(timeout=3.0)
+                    return SimpleNamespace(final_response="已按修正输出", finish_reason="completed", events=[])
+
+            class _SteerHarness:
+                def __init__(self, cfg) -> None:
+                    self.client = _SteerClient()
+
+                def start(self) -> None:
+                    return None
+
+                def resume_session(self, sid: str):
+                    raise RuntimeError("not found")
+
+                def start_session(self, sid: str):
+                    return _SlowSession()
+
+                def close(self) -> None:
+                    return None
+
+            holder = {}
+
+            def _run_ds():
+                with patch("deepseek_harness.DeepSeekHarness", _SteerHarness):
+                    holder["res"] = runner_ds.chat("初始长任务", "SYS", lambda *_a: None)
+
+            t = threading.Thread(target=_run_ds)
+            t.start()
+            self.assertTrue(started_ev.wait(timeout=3.0))
+            ok, mode = bridge_ds.steer_active("只输出关键指标表")
+            t.join(timeout=5.0)
+            self.assertTrue(ok)
+            self.assertEqual(mode, "deepseek_inbox")
+            self.assertEqual(len(injected_prompts), 1)
+            self.assertIn("只输出关键指标表", injected_prompts[0][1][0]["text"])
+            self.assertEqual(holder["res"][0], "已按修正输出")
+
+            # 2) 验证 Google Antigravity 保留会话热转向（Cancel & Re-steer）
+            bridge_ag = QinlingMCPBridge(
+                llm_cfg={"enabled": True, "engine": "antigravity", "antigravity": {"api_key": "ag-fake", "model": "gemini-4-hydrogen"}},
+                client_id="steer-ag",
+                artifact_dir=Path(tmp) / "ag_rep",
+                sessions_dir=Path(tmp) / "ag_sess",
+            )
+            runner_ag = AntigravitySessionRunner(
+                bridge=bridge_ag,
+                client_id="steer-ag",
+                artifact_dir=Path(tmp) / "ag_rep",
+                sessions_dir=Path(tmp) / "ag_sess",
+            )
+            bridge_ag._ag_runner = runner_ag
+
+            ag_prompts = []
+            ag_started = threading.Event()
+
+            class _FakeResp:
+                def __init__(self, idx: int) -> None:
+                    self.idx = idx
+                    self.cancelled = False
+
+                async def cancel(self) -> None:
+                    self.cancelled = True
+
+                @property
+                def chunks(self):
+                    async def _gen():
+                        if self.idx == 1:
+                            ag_started.set()
+                            for _ in range(50):
+                                if self.cancelled:
+                                    raise asyncio.CancelledError()
+                                await asyncio.sleep(0.02)
+                            yield Text(step_index=0, text="旧回答")
+                        else:
+                            yield Text(step_index=0, text="修正后的最终可视化结果")
+                    return _gen()
+
+            class _FakeAgAgent:
+                async def chat(self, prompt: str):
+                    ag_prompts.append(prompt)
+                    return _FakeResp(len(ag_prompts))
+
+            async def _fake_ensure(_sys, _cb):
+                return _FakeAgAgent()
+
+            ag_holder = {}
+
+            def _run_ag():
+                with patch.object(runner_ag, "_ensure_agent_async", side_effect=_fake_ensure):
+                    ag_holder["res"] = runner_ag.chat("查当前负荷", "SYS", lambda *_a: None)
+
+            t2 = threading.Thread(target=_run_ag)
+            t2.start()
+            self.assertTrue(ag_started.wait(timeout=3.0))
+            ok_ag, mode_ag = bridge_ag.steer_active("补充同比曲线并做成深色图表")
+            t2.join(timeout=5.0)
+            runner_ag.close()
+            self.assertTrue(ok_ag)
+            self.assertEqual(mode_ag, "antigravity_resteer")
+            self.assertEqual(len(ag_prompts), 2)
+            self.assertIn("查当前负荷", ag_prompts[1])
+            self.assertIn("补充同比曲线并做成深色图表", ag_prompts[1])
+            self.assertEqual(ag_holder["res"][0], "修正后的最终可视化结果")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
