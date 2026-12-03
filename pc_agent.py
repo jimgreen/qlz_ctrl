@@ -463,6 +463,7 @@ def load_config(config_path: Path) -> Dict[str, Any]:
             "model": str(os.getenv("LLM_MODEL") or llm_raw.get("model") or "deepseek-chat"),
             "max_turns": int(llm_raw.get("max_turns", 6)),
             "timeout_sec": float(llm_raw.get("timeout_sec", 60)),
+            "reasoning_effort": str(os.getenv("LLM_REASONING_EFFORT") or llm_raw.get("reasoning_effort") or "").strip(),
         },
     }
 

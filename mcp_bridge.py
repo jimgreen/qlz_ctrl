@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 import json
 import os
@@ -667,15 +668,28 @@ class QinlingMCPBridge:
         model = str(self.llm_cfg["model"])
         max_turns = max(1, min(int(self.llm_cfg.get("max_turns", 6)), 12))
         timeout_sec = float(self.llm_cfg.get("timeout_sec", 60))
+        reasoning_effort = str(self.llm_cfg.get("reasoning_effort", "")).strip()
+
+        system_prompt = (
+            "你是南极秦岭站本地综合能源 MCP 运维助手。请优先调用工具获取真实运行数据，严禁编造数据，"
+            "最终用清晰简洁的简体中文给出结论、关键数据与异常/建议。\n\n"
+            "【常用本机 MCP 工具速查（优先直接调用 hub_call_tool，避免重复盲查）】\n"
+            "- 全站实时功率（风电/光伏/柴发/储能/氢能/负荷、绿电占比、发电量）：service='scada', tool_name='scada_get_overview', arguments={}\n"
+            "- 全景能量流向与实测气象：service='scada', tool_name='scada_get_energy_flow', arguments={}\n"
+            "- 极地保供核心卡片：service='scada', tool_name='scada_get_polar_cockpit', arguments={}\n"
+            "- 设备列表（category 可选 wind/pv/diesel/storage/hydrogen）：service='scada', tool_name='scada_list_devices'\n"
+            "- 活动告警：service='scada', tool_name='scada_get_alarms', arguments={}\n"
+            "- 通信状态：service='scada', tool_name='scada_get_comm_status', arguments={}\n"
+            "- 日/月/年电量统计与专项分析：service='scada', tool_name='scada_get_statistics' 或 'scada_get_analytics'\n"
+            "- 其他可用模块：graph_modeling, rtdb, samp, formula, scada, pas, forecast, schedule, agc, power_plan, simulator, report（仅当上述工具无法满足时再用 hub_discover_tools 查询对应模块）。\n\n"
+            "【高效收敛原则】\n"
+            "1. 已知目标模块和工具名时直接调用 hub_call_tool，不要先调用 hub_list_services。\n"
+            "2. 对单点指标/状态类问题（如查询某项实时功率、告警或开关状态），拿到核心数据及必要质量提示后立即直接作答，"
+            "严禁发散巡检其他无关接口，尽量在 1~2 轮工具调用内完成。"
+        )
 
         messages: List[Dict[str, Any]] = [
-            {
-                "role": "system",
-                "content": (
-                    "你是南极秦岭站本地综合能源 MCP 运维助手。请优先调用工具获取真实运行数据，"
-                    "严禁编造数据。调用工具时保持高效，最终用清晰简洁的简体中文给出结论、关键数据与建议。"
-                ),
-            },
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_text},
         ]
         tools_schema = self._llm_tool_definitions()
@@ -687,21 +701,50 @@ class QinlingMCPBridge:
             "Content-Type": "application/json",
         }
 
+        def build_payload(include_tools: bool) -> Dict[str, Any]:
+            payload: Dict[str, Any] = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.2,
+            }
+            if include_tools:
+                payload["tools"] = tools_schema
+                payload["tool_choice"] = "auto"
+            if reasoning_effort:
+                payload["reasoning_effort"] = reasoning_effort
+            return payload
+
+        def execute_single_tool(tc: Dict[str, Any]) -> Tuple[str, str, Dict[str, Any], Any, str]:
+            fn_name = tc["function"]["name"]
+            raw_args = tc["function"].get("arguments") or "{}"
+            try:
+                fn_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                if not isinstance(fn_args, dict):
+                    fn_args = {}
+            except Exception:
+                fn_args = {}
+
+            label = fn_name
+            if fn_name == "hub_call_tool" and fn_args.get("service") and fn_args.get("tool_name"):
+                label = f"{fn_args['service']}.{fn_args['tool_name']}"
+
+            try:
+                tool_result = self.invoke_hub_tool(fn_name, fn_args)
+                status_label = "成功"
+            except Exception as exc:
+                tool_result = {"error": str(exc)}
+                status_label = f"异常: {exc}"
+            return tc["id"], fn_name, fn_args, tool_result, f"{status_label}|{label}"
+
         with httpx.Client(timeout=timeout_sec) as client:
             for turn in range(1, max_turns + 1):
-                pct = min(80, 15 + turn * 10)
+                pct = min(78, 15 + turn * 10)
                 report_step("thinking", f"第 {turn} 轮分析与规划（{model}）...", pct)
 
                 resp = client.post(
                     f"{base_url}/chat/completions",
                     headers=headers,
-                    json={
-                        "model": model,
-                        "messages": messages,
-                        "tools": tools_schema,
-                        "tool_choice": "auto",
-                        "temperature": 0.2,
-                    },
+                    json=build_payload(include_tools=True),
                 )
                 resp.raise_for_status()
                 body = resp.json()
@@ -714,22 +757,28 @@ class QinlingMCPBridge:
                     final_answer = (msg.get("content") or "").strip() or "任务已执行完成。"
                     break
 
+                # 单轮多个工具并发执行，减少串行等待时间
                 for tc in tool_calls:
                     fn_name = tc["function"]["name"]
                     raw_args = tc["function"].get("arguments") or "{}"
-                    try:
-                        fn_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                    except Exception:
-                        fn_args = {}
+                    detail = fn_name
+                    if fn_name == "hub_call_tool":
+                        try:
+                            parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                            if isinstance(parsed_args, dict) and parsed_args.get("service") and parsed_args.get("tool_name"):
+                                detail = f"{parsed_args['service']}.{parsed_args['tool_name']}"
+                        except Exception:
+                            pass
+                    report_step("tool_call", f"调用本机 MCP: {detail}", min(82, pct + 5))
 
-                    report_step("tool_call", f"调用本机 MCP: {fn_name}", min(85, pct + 5))
-                    try:
-                        tool_result = self.invoke_hub_tool(fn_name, fn_args)
-                        status_label = "成功"
-                    except Exception as exc:
-                        tool_result = {"error": str(exc)}
-                        status_label = f"异常: {exc}"
+                if len(tool_calls) == 1:
+                    results = [execute_single_tool(tool_calls[0])]
+                else:
+                    with ThreadPoolExecutor(max_workers=min(4, len(tool_calls))) as pool:
+                        results = list(pool.map(execute_single_tool, tool_calls))
 
+                for tc_id, fn_name, fn_args, tool_result, status_meta in results:
+                    status_label = status_meta.split("|", 1)[0]
                     tool_trace_rows.append([
                         str(turn),
                         fn_name,
@@ -739,12 +788,33 @@ class QinlingMCPBridge:
                     messages.append(
                         {
                             "role": "tool",
-                            "tool_call_id": tc["id"],
-                            "content": _truncate_json(tool_result, 6000),
+                            "tool_call_id": tc_id,
+                            "content": _truncate_json(tool_result, 5000),
                         }
                     )
-            else:
-                final_answer = "已达到最大工具调用轮数，以上为当前收集到的执行记录。"
+
+            # 若达到最大轮数仍未给出文本结论，补发一轮禁止调工具的强制总结，绝不浪费已查数据
+            if not final_answer:
+                report_step("thinking", "已收集足够数据，正在汇总最终结论...", 85)
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": "工具调用次数已达上限，请不要再调用任何工具，直接基于以上已获取的真实数据用简洁中文给出最终答案、关键数值与必要提示。",
+                    }
+                )
+                try:
+                    resp = client.post(
+                        f"{base_url}/chat/completions",
+                        headers=headers,
+                        json=build_payload(include_tools=False),
+                    )
+                    resp.raise_for_status()
+                    body = resp.json()
+                    final_answer = (body["choices"][0]["message"].get("content") or "").strip()
+                except Exception as exc:
+                    report_step("warning", f"最终汇总请求异常: {exc}", 88)
+                if not final_answer:
+                    final_answer = "已达到最大工具调用轮数，请展开下方本机 MCP 调用轨迹查看执行记录。"
 
         report_step("rendering", "AI 分析完成，正在生成报告...", 90)
         sections = [ReportSection(heading="分析结论", paragraphs=[final_answer])]

@@ -321,6 +321,98 @@ class TestRemoteControlProto(unittest.TestCase):
         self.assertEqual(out["sigFallback"], py_sig)
         self.assertEqual(out["fileSha"], py_file_sha)
 
+    def test_llm_agent_forced_summary_on_max_turns(self) -> None:
+        from unittest.mock import patch
+
+        bridge = QinlingMCPBridge(
+            mcp_dir="d:/qinling/mcp",
+            allow_control=False,
+            llm_cfg={
+                "enabled": True,
+                "base_url": "https://example.invalid/v1",
+                "api_key": "fake-key",
+                "model": "fake-model",
+                "max_turns": 2,
+                "timeout_sec": 10,
+                "reasoning_effort": "low",
+            },
+        )
+        sent_payloads: list[dict] = []
+
+        class _FakeResp:
+            def __init__(self, body: dict) -> None:
+                self._body = body
+
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> dict:
+                return self._body
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def post(self, url, headers=None, json=None):
+                sent_payloads.append(json)
+                if "tools" in json:
+                    turn_idx = len(sent_payloads)
+                    return _FakeResp(
+                        {
+                            "choices": [
+                                {
+                                    "message": {
+                                        "role": "assistant",
+                                        "content": "",
+                                        "tool_calls": [
+                                            {
+                                                "id": f"tc-{turn_idx}-a",
+                                                "type": "function",
+                                                "function": {
+                                                    "name": "hub_call_tool",
+                                                    "arguments": '{"service":"scada","tool_name":"scada_get_overview","arguments":{}}',
+                                                },
+                                            },
+                                            {
+                                                "id": f"tc-{turn_idx}-b",
+                                                "type": "function",
+                                                "function": {
+                                                    "name": "hub_call_tool",
+                                                    "arguments": '{"service":"scada","tool_name":"scada_get_energy_flow","arguments":{}}',
+                                                },
+                                            },
+                                        ],
+                                    }
+                                }
+                            ]
+                        }
+                    )
+                return _FakeResp(
+                    {"choices": [{"message": {"role": "assistant", "content": "汇总结论：当前风电功率 46.20 kW。"}}]}
+                )
+
+        with patch("httpx.Client", _FakeClient), patch.object(
+            bridge, "invoke_hub_tool", return_value={"wind_power_kw": 46.2}
+        ):
+            reply, report, steps = bridge.handle_chat("当前秦岭站风力发电功率是多少？")
+
+        # 前 2 轮带 tools，第 3 轮触发无工具强制总结
+        self.assertEqual(len(sent_payloads), 3)
+        self.assertIn("tools", sent_payloads[0])
+        self.assertIn("tools", sent_payloads[1])
+        self.assertNotIn("tools", sent_payloads[2])
+        self.assertEqual(sent_payloads[0].get("reasoning_effort"), "low")
+        self.assertIn("46.20 kW", reply)
+        self.assertNotIn("已达到最大工具调用轮数", reply)
+        self.assertTrue(any("scada.scada_get_overview" in s for s in steps))
+        self.assertTrue(report.sections and len(report.sections[1].table_rows) == 4)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
