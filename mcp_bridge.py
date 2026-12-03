@@ -12,14 +12,19 @@
 
 from __future__ import annotations
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import dataclasses
+import importlib.util
 import json
 import os
+import re
 import shlex
 import socket
 import sys
 import threading
+import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -256,8 +261,418 @@ def _build_mcp_preset_prompt() -> str:
     return "\n".join(lines)
 
 
+_HTML_FENCE_RE = re.compile(r"```(?:html|htm)\s*\n([\s\S]*?)```", re.IGNORECASE)
+_SVG_FENCE_RE = re.compile(r"```svg\s*\n([\s\S]*?)```", re.IGNORECASE)
+
+
+def extract_visual_html(text: str) -> Tuple[str, str]:
+    """
+    从模型回复中自动提取完整交互式 HTML 或独立 SVG 代码块。
+    返回 (净化后的聊天气泡摘要文本, 原始可视化 HTML 字符串)。
+    """
+    src = (text or "").strip()
+    if not src:
+        return "", ""
+
+    html_matches = list(_HTML_FENCE_RE.finditer(src))
+    for match in reversed(html_matches):
+        code = match.group(1).strip()
+        lower = code.lower()
+        if any(tag in lower for tag in ("<!doctype", "<html", "<body", "<canvas", "<svg", "<style")):
+            cleaned = (src[: match.start()] + "\n" + src[match.end() :]).strip()
+            cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+            if not cleaned:
+                cleaned = "已生成交互式可视化网页附件，已在右侧结果区自动打开，也可点击查看或下载。"
+            return cleaned, code
+
+    svg_matches = list(_SVG_FENCE_RE.finditer(src))
+    for match in reversed(svg_matches):
+        svg_code = match.group(1).strip()
+        if "<svg" in svg_code.lower():
+            wrapped = (
+                "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='UTF-8'/>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1.0'/>"
+                "<title>可视化图表</title><style>html,body{margin:0;padding:12px;background:#0B0F19;"
+                "color:#F8FAFC;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;"
+                "justify-content:center;}svg{max-width:100%;height:auto;}</style></head>"
+                f"<body>{svg_code}</body></html>"
+            )
+            cleaned = (src[: match.start()] + "\n" + src[match.end() :]).strip()
+            cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+            if not cleaned:
+                cleaned = "已生成可视化 SVG 图表网页，可在右侧结果区直接查看或下载。"
+            return cleaned, wrapped
+
+    return src, ""
+
+
+def is_antigravity_sdk_available() -> bool:
+    """检查当前 Python 环境是否已安装官方 google-antigravity SDK。"""
+    try:
+        return importlib.util.find_spec("google.antigravity") is not None
+    except Exception:
+        return False
+
+
+def _default_skills_paths(configured: Optional[List[str]] = None) -> List[str]:
+    """收集本机存在的 Antigravity Skills 目录（如 web-ui-design / web-ui-i18n）。"""
+    candidates: List[Path] = []
+    for p in configured or []:
+        if p and str(p).strip():
+            candidates.append(Path(str(p).strip()))
+    candidates.append(Path.home() / ".gemini" / "config" / "skills")
+    seen: set[str] = set()
+    result: List[str] = []
+    for path in candidates:
+        try:
+            if path.exists() and path.is_dir():
+                resolved = str(path.resolve())
+                if resolved not in seen:
+                    seen.add(resolved)
+                    result.append(resolved)
+        except Exception:
+            continue
+    return result
+
+
+class AntigravitySessionRunner:
+    """
+    基于官方 google-antigravity Python SDK 的常驻隔离后端引擎：
+    - 每个 client_id 独占 1 个持久化的 Antigravity Agent 实例与事件循环线程，零串台；
+    - 通过 save_dir + UUID5 conversation_id 原生跨重启保留完整上下文；
+    - 支持 /新对话 递增 epoch 切换全新会话；
+    - 进程内零延迟注入本机 12 个 MCP 模块工具 + 本机 Skills + 专属可视化网页产出目录。
+    """
+
+    def __init__(
+        self,
+        *,
+        bridge: "QinlingMCPBridge",
+        client_id: str,
+        artifact_dir: Path,
+        sessions_dir: Path,
+    ) -> None:
+        self.bridge = bridge
+        self.client_id = (client_id or "default").strip() or "default"
+        self.artifact_dir = Path(artifact_dir)
+        self.sessions_dir = Path(sessions_dir)
+        self.artifact_dir.mkdir(parents=True, exist_ok=True)
+        self.sessions_dir.mkdir(parents=True, exist_ok=True)
+
+        self._epoch_file = self.sessions_dir / "epochs.json"
+        self._op_lock = threading.Lock()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._thread: Optional[threading.Thread] = None
+        self._agent: Any = None
+        self._active_cid: str = ""
+
+    def _read_epoch(self) -> int:
+        try:
+            if self._epoch_file.exists():
+                data = json.loads(self._epoch_file.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return max(1, int(data.get(self.client_id, 1)))
+        except Exception:
+            pass
+        return 1
+
+    def _bump_epoch(self) -> int:
+        data: Dict[str, int] = {}
+        try:
+            if self._epoch_file.exists():
+                loaded = json.loads(self._epoch_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = {str(k): int(v) for k, v in loaded.items()}
+        except Exception:
+            data = {}
+        next_epoch = max(1, int(data.get(self.client_id, 1))) + 1
+        data[self.client_id] = next_epoch
+        self._epoch_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return next_epoch
+
+    def _conversation_id(self) -> str:
+        epoch = self._read_epoch()
+        return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"qinling.remote.ctrl.{self.client_id}.v{epoch}"))
+
+    def _ensure_loop(self) -> asyncio.AbstractEventLoop:
+        if self._loop is not None and self._thread is not None and self._thread.is_alive():
+            return self._loop
+        loop = asyncio.new_event_loop()
+
+        def _runner() -> None:
+            asyncio.set_event_loop(loop)
+            loop.run_forever()
+
+        t = threading.Thread(target=_runner, name=f"ag-{self.client_id[:16]}", daemon=True)
+        t.start()
+        self._loop = loop
+        self._thread = t
+        return loop
+
+    def _build_native_tools(self) -> List[Callable[..., Any]]:
+        bridge = self.bridge
+
+        def hub_list_services() -> Dict[str, Any]:
+            """列出秦岭站全部 12 个已注册的本机 MCP 业务模块、端点地址和门禁开关。"""
+            return bridge.invoke_hub_tool("hub_list_services", {})
+
+        def hub_health_check(services: Optional[List[str]] = None, timeout: float = 4.0) -> Dict[str, Any]:
+            """并发巡检秦岭站下游 12 个 MCP 模块及 FES 前置服务在线状态与延迟。"""
+            return bridge.invoke_hub_tool("hub_health_check", {"services": services, "timeout": timeout})
+
+        def hub_discover_tools(
+            service: Optional[str] = None,
+            keyword: Optional[str] = None,
+            include_schema: bool = False,
+            limit: int = 40,
+        ) -> Dict[str, Any]:
+            """按模块或关键词检索下游 MCP 工具清单与参数 schema。"""
+            return bridge.invoke_hub_tool(
+                "hub_discover_tools",
+                {"service": service, "keyword": keyword, "include_schema": include_schema, "limit": limit},
+            )
+
+        def hub_call_tool(
+            service: str,
+            target_tool: str,
+            arguments_json: str = "{}",
+            confirm_high_risk: bool = False,
+        ) -> Any:
+            """调用指定下游模块的本机 MCP 工具（支持 12 个模块全部工具）。arguments_json 为 JSON 对象字符串，无参数传 '{}'。"""
+            parsed_args: Dict[str, Any] = {}
+            if arguments_json and str(arguments_json).strip():
+                try:
+                    raw = json.loads(arguments_json) if isinstance(arguments_json, str) else arguments_json
+                    if isinstance(raw, dict):
+                        parsed_args = raw
+                except Exception:
+                    parsed_args = {}
+            return bridge.invoke_hub_tool(
+                "hub_call_tool",
+                {
+                    "service": service,
+                    "tool_name": target_tool,
+                    "arguments": parsed_args,
+                    "confirm_high_risk": confirm_high_risk,
+                },
+            )
+
+        def get_station_overview() -> Dict[str, Any]:
+            """离线获取秦岭站本地工作区设备总览与数据库清单。"""
+            return bridge.invoke_hub_tool("get_station_overview", {})
+
+        def list_databases() -> Any:
+            """离线列出秦岭站所有可查询 SQLite 数据库。"""
+            return bridge.invoke_hub_tool("list_databases", {})
+
+        def describe_database(db_path: str, include_counts: bool = False) -> Any:
+            """离线查看指定 SQLite 数据库的表结构及行数。"""
+            return bridge.invoke_hub_tool("describe_database", {"db_path": db_path, "include_counts": include_counts})
+
+        def query_database(db_path: str, sql: str, limit: int = 50) -> Any:
+            """离线对指定 SQLite 数据库执行只读 SELECT 查询。"""
+            return bridge.invoke_hub_tool("query_database", {"db_path": db_path, "sql": sql, "limit": limit})
+
+        def get_model_summary(keyword: Optional[str] = None, limit: int = 50) -> Any:
+            """离线读取秦岭站微电网模型摘要并按关键词检索量测点。"""
+            return bridge.invoke_hub_tool("get_model_summary", {"keyword": keyword, "limit": limit})
+
+        def list_analysis_files(category: Optional[str] = None, limit: int = 100) -> Any:
+            """离线列出秦岭站 analysis 目录下的运行分析报告、统计表与数据文件。"""
+            return bridge.invoke_hub_tool("list_analysis_files", {"category": category, "limit": limit})
+
+        return [
+            hub_list_services,
+            hub_health_check,
+            hub_discover_tools,
+            hub_call_tool,
+            get_station_overview,
+            list_databases,
+            describe_database,
+            query_database,
+            get_model_summary,
+            list_analysis_files,
+        ]
+
+    async def _ensure_agent_async(self, system_prompt: str, report_step: ProgressCallback) -> Any:
+        cid = self._conversation_id()
+        if self._agent is not None and self._active_cid == cid:
+            return self._agent
+
+        await self._close_agent_async()
+
+        from google.antigravity import Agent, CapabilitiesConfig, LocalAgentConfig
+        from google.antigravity.types import BuiltinTools, SessionContinuationMode
+
+        llm_cfg = self.bridge.llm_cfg
+        api_key = str(llm_cfg.get("api_key", "")).strip()
+        model = str(llm_cfg.get("model", "")).strip() or "gemini-2.5-flash"
+        skills_paths = _default_skills_paths(llm_cfg.get("skills_paths"))
+
+        disabled = [
+            BuiltinTools.ASK_QUESTION,
+            BuiltinTools.SCHEDULE,
+            BuiltinTools.INVOKE_SUBAGENT,
+            BuiltinTools.START_SUBAGENT,
+            BuiltinTools.RUN_WORKFLOW,
+        ]
+        # 默认禁用任意终端执行，保证远程安全；仍保留文件创建/编辑/查阅及全部 MCP 能力
+        if not bool(llm_cfg.get("allow_shell", False)):
+            disabled.append(BuiltinTools.RUN_COMMAND)
+
+        report_step("starting", f"正在启动本机 Google Antigravity 引擎（{model}）...", 12)
+        acfg = LocalAgentConfig(
+            api_key=api_key or None,
+            model=model,
+            system_instructions=system_prompt,
+            tools=self._build_native_tools(),
+            capabilities=CapabilitiesConfig(
+                enable_subagents=False,
+                disabled_tools=disabled,
+            ),
+            workspaces=[str(self.artifact_dir.resolve())],
+            save_dir=str(self.sessions_dir.resolve()),
+            conversation_id=cid,
+            session_continuation_mode=SessionContinuationMode.CREATE_OR_RESUME,
+            skills_paths=skills_paths or None,
+        )
+        agent = Agent(acfg)
+        await agent.__aenter__()
+        self._agent = agent
+        self._active_cid = cid
+        return agent
+
+    async def _close_agent_async(self) -> None:
+        if self._agent is not None:
+            try:
+                await self._agent.__aexit__(None, None, None)
+            except Exception:
+                pass
+            self._agent = None
+            self._active_cid = ""
+
+    def _snapshot_html_files(self) -> Dict[Path, Tuple[int, int]]:
+        snap: Dict[Path, Tuple[int, int]] = {}
+        if not self.artifact_dir.exists():
+            return snap
+        for f in self.artifact_dir.glob("*.html"):
+            if f.name.startswith("rpt_"):
+                continue
+            try:
+                st = f.stat()
+                snap[f] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                continue
+        return snap
+
+    def _find_updated_html(self, before: Dict[Path, Tuple[int, int]]) -> str:
+        after = self._snapshot_html_files()
+        changed: List[Tuple[int, Path]] = []
+        for path, meta in after.items():
+            if path not in before or before[path] != meta:
+                changed.append((meta[0], path))
+        if not changed:
+            return ""
+        changed.sort(key=lambda item: item[0], reverse=True)
+        newest = changed[0][1]
+        try:
+            return newest.read_text(encoding="utf-8")
+        except Exception:
+            return ""
+
+    async def _chat_async(
+        self,
+        user_text: str,
+        system_prompt: str,
+        report_step: ProgressCallback,
+    ) -> Tuple[str, List[List[str]], str]:
+        agent = await self._ensure_agent_async(system_prompt, report_step)
+        before_html = self._snapshot_html_files()
+
+        model = str(self.bridge.llm_cfg.get("model", "")).strip() or "antigravity"
+        report_step("thinking", f"Google Antigravity 思考与编排中（{model}）...", 25)
+
+        tool_trace_rows: List[List[str]] = []
+        resp = await agent.chat(user_text)
+
+        async def _watch_tools() -> None:
+            idx = 0
+            try:
+                async for tc in resp.tool_calls:
+                    idx += 1
+                    tname = str(getattr(tc, "name", "") or "tool")
+                    targs = getattr(tc, "args", None) or getattr(tc, "arguments", None) or {}
+                    label = tname
+                    if tname == "hub_call_tool" and isinstance(targs, dict) and targs.get("service"):
+                        tn = targs.get("target_tool") or targs.get("tool_name")
+                        if tn:
+                            label = f"{targs['service']}.{tn}"
+                    pct = min(82, 28 + idx * 8)
+                    report_step("tool_call", f"Antigravity 调用: {label}", pct)
+                    tool_trace_rows.append([
+                        str(idx),
+                        label,
+                        "已调用",
+                        _truncate_json(targs, 160).replace("\n", " "),
+                    ])
+            except Exception:
+                pass
+
+        watcher = asyncio.create_task(_watch_tools())
+        try:
+            raw_reply = (await resp.text() or "").strip()
+        finally:
+            await watcher
+
+        workspace_html = self._find_updated_html(before_html)
+        return raw_reply, tool_trace_rows, workspace_html
+
+    def chat(
+        self,
+        user_text: str,
+        system_prompt: str,
+        report_step: ProgressCallback,
+        timeout_sec: float = 180.0,
+    ) -> Tuple[str, List[List[str]], str]:
+        with self._op_lock:
+            loop = self._ensure_loop()
+            fut = asyncio.run_coroutine_threadsafe(
+                self._chat_async(user_text, system_prompt, report_step),
+                loop,
+            )
+            try:
+                return fut.result(timeout=max(30.0, timeout_sec))
+            except Exception:
+                # 出现异常时回收受损会话，确保下次提问自动重连自愈
+                try:
+                    asyncio.run_coroutine_threadsafe(self._close_agent_async(), loop).result(timeout=5.0)
+                except Exception:
+                    pass
+                raise
+
+    def reset_session(self) -> None:
+        with self._op_lock:
+            if self._loop is not None and self._loop.is_running():
+                try:
+                    asyncio.run_coroutine_threadsafe(self._close_agent_async(), self._loop).result(timeout=5.0)
+                except Exception:
+                    pass
+            self._bump_epoch()
+
+    def close(self) -> None:
+        with self._op_lock:
+            if self._loop is not None and self._loop.is_running():
+                try:
+                    asyncio.run_coroutine_threadsafe(self._close_agent_async(), self._loop).result(timeout=5.0)
+                except Exception:
+                    pass
+                self._loop.call_soon_threadsafe(self._loop.stop)
+            self._loop = None
+            self._thread = None
+
+
 class QinlingMCPBridge:
-    """进程内直连 d:/qinling/mcp 的轻量桥接器，支持免 LLM 指令、按会话隔离的多轮上下文与 LLM 智能编排。"""
+    """进程内直连 d:/qinling/mcp 的轻量桥接器，支持免 LLM 指令、按会话隔离的多轮上下文及 Antigravity/OpenAI 双引擎编排。"""
 
     RESET_CONTEXT_CMDS = {"/新对话", "/清空上下文", "/reset", "/clear"}
 
@@ -267,11 +682,18 @@ class QinlingMCPBridge:
         mcp_config_path: str = "",
         allow_control: bool = False,
         llm_cfg: Optional[Dict[str, Any]] = None,
+        client_id: str = "default",
+        artifact_dir: Optional[str | Path] = None,
+        sessions_dir: Optional[str | Path] = None,
     ) -> None:
         self.mcp_dir = Path(mcp_dir)
         self.mcp_config_path = mcp_config_path.strip()
         self.allow_control = bool(allow_control)
         self.llm_cfg = llm_cfg or {}
+        self.client_id = (client_id or "default").strip() or "default"
+        base_data = Path(__file__).resolve().parent / "data"
+        self.artifact_dir = Path(artifact_dir) if artifact_dir else (base_data / "reports" / self.client_id)
+        self.sessions_dir = Path(sessions_dir) if sessions_dir else (base_data / "ag_sessions")
 
         self._loaded = False
         self._load_error: Optional[str] = None
@@ -280,6 +702,7 @@ class QinlingMCPBridge:
         self._history_lock = threading.Lock()
         self._chat_history: List[Dict[str, str]] = []
         self._max_history_turns = max(1, min(int(self.llm_cfg.get("max_history_turns", 1024)), 4096))
+        self._ag_runner: Optional[AntigravitySessionRunner] = None
 
     @staticmethod
     def _clip_history_text(text: str, limit: int = 1800) -> str:
@@ -330,11 +753,19 @@ class QinlingMCPBridge:
                 self._chat_history = self._chat_history[-max_msgs:]
 
     def clear_history(self) -> int:
-        """清空当前用户上下文，返回清除的对话轮数。"""
+        """清空当前用户上下文（同时重置 Antigravity 持久会话），返回清除的对话轮数。"""
         with self._history_lock:
             turns = len(self._chat_history) // 2
             self._chat_history.clear()
-            return turns
+        if self._ag_runner is not None:
+            self._ag_runner.reset_session()
+        return turns
+
+    def close(self) -> None:
+        """释放常驻 Antigravity 后端会话资源。"""
+        if self._ag_runner is not None:
+            self._ag_runner.close()
+            self._ag_runner = None
 
     def _ensure_loaded(self) -> None:
         if self._loaded:
@@ -843,14 +1274,65 @@ class QinlingMCPBridge:
         )
         return summary, rep, steps
 
-    # ==================== 自然语言 LLM Tool-Calling 编排器 ====================
+    # ==================== 双引擎智能编排器（Google Antigravity / OpenAI 兼容） ====================
+
+    def _resolve_llm_engine(self) -> str:
+        raw = str(self.llm_cfg.get("engine", "auto")).strip().lower()
+        if raw in {"antigravity", "agy", "sdk"}:
+            return "antigravity"
+        if raw in {"openai", "openai_compat", "httpx"}:
+            return "openai_compat"
+        # auto 模式：已安装 google-antigravity 且指向 Google Gemini（或未指定非 Google 网关）时优先用 Antigravity 满血引擎
+        base_url = str(self.llm_cfg.get("base_url", "")).strip().lower()
+        is_google = (not base_url) or ("googleapis.com" in base_url)
+        if is_google and is_antigravity_sdk_available():
+            return "antigravity"
+        return "openai_compat"
 
     def _is_llm_ready(self) -> bool:
+        if not self.llm_cfg.get("enabled"):
+            return False
+        engine = self._resolve_llm_engine()
+        if engine == "antigravity":
+            return bool(
+                is_antigravity_sdk_available()
+                and str(self.llm_cfg.get("api_key", "")).strip()
+                and str(self.llm_cfg.get("model", "")).strip()
+            )
         return bool(
-            self.llm_cfg.get("enabled")
-            and str(self.llm_cfg.get("base_url", "")).strip()
+            str(self.llm_cfg.get("base_url", "")).strip()
             and str(self.llm_cfg.get("api_key", "")).strip()
             and str(self.llm_cfg.get("model", "")).strip()
+        )
+
+    def _build_system_prompt(self, for_antigravity: bool = False) -> str:
+        delivery_rule = (
+            "4. 【通用产物与可视化网页直发能力】本系统已打通客户端网页附件直发与右侧「结果直览」实时交互渲染：\n"
+            "   - 当用户要求做成可视化网页、数据看板、图表、对比页面或 HTML 报告时，**绝对不要声称无法发文件，也不要去盲目搜索 report 等无关发文件工具**；\n"
+            "   - 优先直接复用上下文中刚查好的真实数据（必要时最多补查 1 次设备明细），生成零外部 CDN 依赖的单文件交互式 HTML（内联现代深色 CSS + 纯 SVG/Canvas 图表与悬停交互）；\n"
+            + (
+                "   - 你可以直接输出完整 ```html ... ``` 代码块，或直接用文件工具在工作目录写入 `.html` 文件；系统会自动提取并推送到用户前端右侧直接预览，聊天气泡只展示简明说明即可。"
+                if for_antigravity
+                else "   - 直接在回复中输出完整 ```html ... ``` 代码块（可先附 2~3 行简明摘要），系统会自动剥离代码打包成 `.html` 文件并推送到用户前端右侧直接渲染预览。"
+            )
+        )
+        call_sig = (
+            "hub_call_tool(service=..., target_tool=..., arguments_json='{}')"
+            if for_antigravity
+            else "hub_call_tool(service=..., tool_name=..., arguments={})"
+        )
+        return (
+            "你是南极秦岭站本地综合能源 MCP 运维助手。请优先调用工具获取真实运行数据，严禁编造数据，"
+            "最终用清晰简洁的简体中文给出结论、关键数据与异常/建议。\n\n"
+            f"{_build_mcp_preset_prompt()}\n\n"
+            "【高效收敛原则】\n"
+            f"1. 根据用户问题匹配上述预置模块和工具名，直接调用 {call_sig}；"
+            "仅当预置清单未覆盖具体参数或冷门工具时，再对该模块调用 hub_discover_tools(service=..., include_schema=true)，不要盲目先调 hub_list_services。\n"
+            "2. 对单点指标/状态类问题（如查询实时功率、预测曲线、告警、调度计划或开关状态），拿到核心数据及必要质量提示后立即直接作答，"
+            "严禁发散巡检其他无关模块，尽量在 1~2 轮工具调用内完成。\n"
+            "3. 结合当前用户的历史对话上下文准确承接追问、省略主语或指代（如“它”、“刚才的新能源”、“再对比一下”、“变成可视化网页”）；"
+            "若问题可完全依据前几轮已查数据完成，直接作答或直接生成，无需重复盲查。\n"
+            f"{delivery_rule}"
         )
 
     def _llm_tool_definitions(self) -> List[Dict[str, Any]]:
@@ -988,12 +1470,72 @@ class QinlingMCPBridge:
             },
         ]
 
+    def _run_antigravity_agent(
+        self,
+        user_text: str,
+        steps: List[str],
+        report_step: ProgressCallback,
+    ) -> Tuple[str, ReportContent, List[str]]:
+        if self._ag_runner is None:
+            self._ag_runner = AntigravitySessionRunner(
+                bridge=self,
+                client_id=self.client_id,
+                artifact_dir=self.artifact_dir,
+                sessions_dir=self.sessions_dir,
+            )
+
+        model = str(self.llm_cfg.get("model", "")).strip() or "antigravity"
+        timeout_sec = max(60.0, float(self.llm_cfg.get("timeout_sec", 120)))
+        system_prompt = self._build_system_prompt(for_antigravity=True)
+
+        raw_reply, tool_trace_rows, workspace_html = self._ag_runner.chat(
+            user_text=user_text,
+            system_prompt=system_prompt,
+            report_step=report_step,
+            timeout_sec=timeout_sec,
+        )
+        clean_reply, fenced_html = extract_visual_html(raw_reply)
+        visual_html = workspace_html or fenced_html
+        if visual_html and not clean_reply:
+            clean_reply = "已由本机 Google Antigravity 生成交互式可视化网页，可在右侧结果区直接查看或下载。"
+        final_answer = clean_reply or raw_reply or "任务已执行完成。"
+
+        report_step("rendering", "Antigravity 执行完成，正在封装交付结果...", 90)
+        sections = [ReportSection(heading="分析结论", paragraphs=[final_answer])]
+        if tool_trace_rows:
+            sections.append(
+                ReportSection(
+                    heading="Antigravity 工具调用轨迹",
+                    table_headers=["序号", "工具名", "状态", "入参摘要"],
+                    table_rows=tool_trace_rows,
+                )
+            )
+
+        rep = ReportContent(
+            title=f"Antigravity 智能报告：{user_text[:28]}",
+            subtitle=f"{socket.gethostname()} · Antigravity ({model})",
+            summary=final_answer[:360] + ("..." if len(final_answer) > 360 else ""),
+            metrics=[
+                ("引擎", "Google Antigravity"),
+                ("模型", model),
+                ("工具调用", str(len(tool_trace_rows))),
+                ("主机", socket.gethostname()),
+            ],
+            sections=sections,
+            steps=steps,
+            raw_html=visual_html,
+        )
+        return final_answer, rep, steps
+
     def _run_llm_agent(
         self,
         user_text: str,
         steps: List[str],
         report_step: ProgressCallback,
     ) -> Tuple[str, ReportContent, List[str]]:
+        if self._resolve_llm_engine() == "antigravity":
+            return self._run_antigravity_agent(user_text, steps, report_step)
+
         import httpx
 
         base_url = str(self.llm_cfg["base_url"]).rstrip("/")
@@ -1003,18 +1545,7 @@ class QinlingMCPBridge:
         timeout_sec = float(self.llm_cfg.get("timeout_sec", 60))
         reasoning_effort = str(self.llm_cfg.get("reasoning_effort", "")).strip()
 
-        system_prompt = (
-            "你是南极秦岭站本地综合能源 MCP 运维助手。请优先调用工具获取真实运行数据，严禁编造数据，"
-            "最终用清晰简洁的简体中文给出结论、关键数据与异常/建议。\n\n"
-            f"{_build_mcp_preset_prompt()}\n\n"
-            "【高效收敛原则】\n"
-            "1. 根据用户问题匹配上述预置模块和工具名，直接调用 hub_call_tool(service=..., tool_name=..., arguments=...)；"
-            "仅当预置清单未覆盖具体参数或冷门工具时，再对该模块调用 hub_discover_tools(service=..., include_schema=true)，不要盲目先调 hub_list_services。\n"
-            "2. 对单点指标/状态类问题（如查询实时功率、预测曲线、告警、调度计划或开关状态），拿到核心数据及必要质量提示后立即直接作答，"
-            "严禁发散巡检其他无关模块，尽量在 1~2 轮工具调用内完成。\n"
-            "3. 已为你附带该用户最近几轮对话上下文：遇到追问、省略主语或指代（如“它”、“刚才的新能源”、“再对比一下”、“怎么处理”）时，必须结合上下文准确承接；"
-            "若问题本身可完全依据上一轮已查数据推导/解释则直接作答，需要新指标或最新实时值时再调用工具。"
-        )
+        system_prompt = self._build_system_prompt(for_antigravity=False)
 
         history_msgs = self.get_history_snapshot()
         messages: List[Dict[str, Any]] = [
@@ -1146,6 +1677,10 @@ class QinlingMCPBridge:
                 if not final_answer:
                     final_answer = "已达到最大工具调用轮数，请展开下方本机 MCP 调用轨迹查看执行记录。"
 
+        clean_reply, visual_html = extract_visual_html(final_answer)
+        if visual_html:
+            final_answer = clean_reply
+
         report_step("rendering", "AI 分析完成，正在生成报告...", 90)
         sections = [ReportSection(heading="分析结论", paragraphs=[final_answer])]
         if tool_trace_rows:
@@ -1168,5 +1703,6 @@ class QinlingMCPBridge:
             ],
             sections=sections,
             steps=steps,
+            raw_html=visual_html,
         )
         return final_answer, rep, steps

@@ -1888,7 +1888,7 @@
         const htmlText = await rec.blob.text();
         const iframe = document.createElement("iframe");
         iframe.className = "result-iframe";
-        iframe.setAttribute("sandbox", "allow-same-origin");
+        iframe.setAttribute("sandbox", "allow-scripts");
         iframe.srcdoc = htmlText;
         vp.appendChild(iframe);
         return;

@@ -22,11 +22,12 @@
   },
   "llm": {
     "enabled": false,
-    "base_url": "https://api.deepseek.com/v1",
+    "engine": "antigravity",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
     "api_key": "",
-    "model": "deepseek-chat",
+    "model": "gemini-4-hydrogen",
     "max_turns": 6,
     "max_history_turns": 1024,
-    "timeout_sec": 60
+    "timeout_sec": 120
   }
 }

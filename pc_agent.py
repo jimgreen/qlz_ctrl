@@ -321,6 +321,9 @@ class ClientSession:
             mcp_config_path=mcp_cfg["config_path"],
             allow_control=allow_control,
             llm_cfg=llm_cfg,
+            client_id=client_id,
+            artifact_dir=self.reports_dir,
+            sessions_dir=reports_root.parent / "ag_sessions",
         )
         self.last_active_ts = time.time()
         self.active_tasks = 0
@@ -431,6 +434,15 @@ class ClientSessionManager:
                 "active_tasks": sum(s.active_tasks for s in self._sessions.values()),
             }
 
+    def close_all(self) -> None:
+        with self._lock:
+            sessions = list(self._sessions.values())
+        for s in sessions:
+            try:
+                s.mcp_bridge.close()
+            except Exception:
+                pass
+
 
 def load_config(config_path: Path) -> Dict[str, Any]:
     """从配置文件加载设置（向后兼容旧版 config.json，支持多客户端独立覆盖与环境变量）。"""
@@ -475,13 +487,16 @@ def load_config(config_path: Path) -> Dict[str, Any]:
         },
         "llm": {
             "enabled": bool(os.getenv("LLM_API_KEY") or llm_raw.get("enabled", False)),
+            "engine": str(os.getenv("LLM_ENGINE") or llm_raw.get("engine") or "auto").strip().lower(),
             "base_url": str(os.getenv("LLM_BASE_URL") or llm_raw.get("base_url") or "https://api.deepseek.com/v1"),
             "api_key": str(os.getenv("LLM_API_KEY") or llm_raw.get("api_key") or ""),
             "model": str(os.getenv("LLM_MODEL") or llm_raw.get("model") or "deepseek-chat"),
             "max_turns": int(llm_raw.get("max_turns", 6)),
             "max_history_turns": max(1, min(int(llm_raw.get("max_history_turns", 1024)), 2048)),
-            "timeout_sec": float(llm_raw.get("timeout_sec", 60)),
+            "timeout_sec": float(llm_raw.get("timeout_sec", 120)),
             "reasoning_effort": str(os.getenv("LLM_REASONING_EFFORT") or llm_raw.get("reasoning_effort") or "").strip(),
+            "skills_paths": llm_raw.get("skills_paths") if isinstance(llm_raw.get("skills_paths"), list) else [],
+            "allow_shell": bool(llm_raw.get("allow_shell", False)),
         },
     }
 
@@ -773,18 +788,23 @@ class RemoteControlAgent:
 
         reply_text, report, steps = session.mcp_bridge.handle_chat(user_text, emit_progress=on_progress)
 
+        # 若 AI 生成了交互式可视化网页（raw_html），即使前端选「仅文字」也自动下发 .html 以便右栏直接渲染
+        effective_format = output_format
+        if report.raw_html and effective_format == "none":
+            effective_format = "html"
+
         file_meta: Optional[Dict[str, Any]] = None
-        if output_format != "none":
-            on_progress("export", f"正在生成 {output_format.upper()} 报告...", 88)
+        if effective_format != "none":
+            on_progress("export", f"正在生成 {effective_format.upper()} 报告...", 88)
             base_name = f"rpt_{time.strftime('%Y%m%d_%H%M%S')}_{req_id[:8]}"
-            file_meta = export_report(report, output_format, session.reports_dir, base_name)
+            file_meta = export_report(report, effective_format, session.reports_dir, base_name)
             self._send_file_chunks(session, req_id, file_meta, progress_seq_start=seq_counter["n"] + 1)
 
         self.history.save_task(
             req_id=req_id,
             client_id=session.client_id,
             user_text=user_text,
-            output_format=output_format,
+            output_format=effective_format,
             status="ok",
             reply_text=reply_text,
             progress_logs=steps,
@@ -795,7 +815,7 @@ class RemoteControlAgent:
         resp_data: Dict[str, Any] = {
             "reply": reply_text,
             "steps": steps,
-            "output_format": output_format,
+            "output_format": effective_format,
         }
         if file_meta:
             resp_data["file"] = {
@@ -854,6 +874,7 @@ class RemoteControlAgent:
         self._stopping = True
         LOGGER.info("正在优雅下线...")
         try:
+            self.sessions.close_all()
             self._publish_status("offline", "shutdown")
             self.client.disconnect()
             self.executor.shutdown(wait=False, cancel_futures=True)
@@ -863,11 +884,12 @@ class RemoteControlAgent:
     def run(self) -> None:
         """启动阻塞主循环（内置首次连接重试与断线自动重连）。"""
         LOGGER.info(
-            "启动电脑端多客户端 MCP 守护进程 device_id=%s max_workers=%d per_client=%d llm_ready=%s",
+            "启动电脑端多客户端 MCP 守护进程 device_id=%s max_workers=%d per_client=%d llm_ready=%s engine=%s",
             self.device_id,
             self.cfg["max_workers"],
             self.cfg["per_client_concurrency"],
             self._llm_ready(),
+            self.cfg["llm"].get("engine", "auto"),
         )
         self.client.connect_async(
             host=self.cfg["broker_host"],

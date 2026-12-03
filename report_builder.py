@@ -47,7 +47,7 @@ class ReportSection:
 
 @dataclass
 class ReportContent:
-    """统一的报告中间数据模型，支持一键渲染为 HTML / PDF / DOCX。"""
+    """统一的报告中间数据模型，支持一键渲染为 HTML / PDF / DOCX（支持直出交互式 raw_html）。"""
 
     title: str
     summary: str
@@ -55,6 +55,7 @@ class ReportContent:
     metrics: List[Tuple[str, str]] = field(default_factory=list)
     sections: List[ReportSection] = field(default_factory=list)
     steps: List[str] = field(default_factory=list)
+    raw_html: str = ""
     created_at: str = field(default_factory=lambda: datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
 
@@ -369,7 +370,7 @@ def export_report(
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_base = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in base_name)[:48] or "report"
 
-    html_content = render_html(report)
+    html_content = report.raw_html if (report.raw_html and report.raw_html.strip()) else render_html(report)
     html_path = out_dir / f"{safe_base}.html"
 
     if fmt_clean == "html":

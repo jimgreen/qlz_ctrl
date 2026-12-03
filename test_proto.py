@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mcp_bridge import PRESET_MCP_MODULES, QinlingMCPBridge, _build_mcp_preset_prompt
+from mcp_bridge import PRESET_MCP_MODULES, QinlingMCPBridge, _build_mcp_preset_prompt, extract_visual_html
 from pc_agent import (
     ClientSessionManager,
     ReplayGuard,
@@ -527,6 +527,46 @@ class TestRemoteControlProto(unittest.TestCase):
             self.assertIn("已清空", rst_reply)
             self.assertEqual(len(sa.mcp_bridge.get_history_snapshot()), 0)
             self.assertEqual(len(sb.mcp_bridge.get_history_snapshot()), 2)
+
+    def test_visual_html_extraction_and_antigravity_engine_routing(self) -> None:
+        raw_text = (
+            "已生成秦岭站新能源可视化页面：\n\n"
+            "```html\n<!DOCTYPE html><html><body><h1>风电 46.2 kW</h1></body></html>\n```"
+        )
+        cleaned, html_code = extract_visual_html(raw_text)
+        self.assertNotIn("<!DOCTYPE html>", cleaned)
+        self.assertIn("已生成秦岭站新能源可视化页面", cleaned)
+        self.assertIn("<h1>风电 46.2 kW</h1>", html_code)
+
+        # 验证 export_report 优先直出 raw_html 而非套静态壳
+        rep = ReportContent(title="测试", summary=cleaned, raw_html=html_code)
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = export_report(rep, "html", Path(tmp), "vis_test")
+            exported = Path(meta["path"]).read_text(encoding="utf-8")
+            self.assertEqual(exported, html_code)
+
+        # 验证 auto 模式下 Google Gemini 自动路由到 antigravity 引擎，非 Google 网关走 openai_compat
+        b_google = QinlingMCPBridge(
+            llm_cfg={
+                "enabled": True,
+                "engine": "auto",
+                "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                "api_key": "fake",
+                "model": "gemini-4-hydrogen",
+            }
+        )
+        self.assertEqual(b_google._resolve_llm_engine(), "antigravity")
+
+        b_ds = QinlingMCPBridge(
+            llm_cfg={
+                "enabled": True,
+                "engine": "auto",
+                "base_url": "https://api.deepseek.com/v1",
+                "api_key": "fake",
+                "model": "deepseek-chat",
+            }
+        )
+        self.assertEqual(b_ds._resolve_llm_engine(), "openai_compat")
 
 
 if __name__ == "__main__":
