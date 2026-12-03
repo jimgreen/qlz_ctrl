@@ -1666,7 +1666,21 @@
       transition: background 140ms ease-out, color 140ms ease-out;
     }
     .queue-act-btn:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
-    .queue-act-btn.inject:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+    .queue-act-btn.inject {
+      width: auto;
+      height: 22px;
+      padding: 0 7px;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+    }
+    .queue-act-btn.inject:hover:not(:disabled) {
+      background: var(--accent);
+      color: var(--accent-fg);
+    }
     .queue-act-btn.del:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
     .queue-act-btn:disabled { opacity: 0.28; cursor: default; }
     .queue-act-btn svg { width: 14px; height: 14px; }
@@ -2479,6 +2493,7 @@
         "engine.title": "Agent 引擎（DeepSeek Harness / Google Antigravity）",
         "queue.title": "等候序列",
         "queue.inject": "插入当前执行（修正/补充）",
+        "queue.injectShort": "插入当前",
         "queue.moveUp": "上移一位",
         "queue.moveDown": "下移一位",
         "queue.edit": "撤回到编辑态",
@@ -2488,6 +2503,7 @@
         "ack.injected": "已注入执行",
         "ack.done": "已落实",
         "ack.subCount": "附带补充/修正",
+        "ack.subBadge": "附带 {n} 条补充",
         "ack.unit": "条",
         "fmt.none": "仅文字",
         "ph.input": "输入或语音说出指令...",
@@ -2598,6 +2614,7 @@
         "engine.title": "Agent Engine (DeepSeek Harness / Google Antigravity)",
         "queue.title": "Queued Commands",
         "queue.inject": "Inject into running task",
+        "queue.injectShort": "Inject",
         "queue.moveUp": "Move up",
         "queue.moveDown": "Move down",
         "queue.edit": "Recall to editor",
@@ -2607,6 +2624,7 @@
         "ack.injected": "Injected",
         "ack.done": "Applied",
         "ack.subCount": "Attached Steers",
+        "ack.subBadge": "{n} attached",
         "ack.unit": "",
         "fmt.none": "Text only",
         "ph.input": "Type or speak a command...",
@@ -2717,6 +2735,7 @@
         "engine.title": "Движок агента (DeepSeek Harness / Google Antigravity)",
         "queue.title": "Очередь команд",
         "queue.inject": "Вставить в текущую задачу",
+        "queue.injectShort": "Вставить",
         "queue.moveUp": "Вверх",
         "queue.moveDown": "Вниз",
         "queue.edit": "Вернуть в ввод",
@@ -2726,6 +2745,7 @@
         "ack.injected": "Вставлено",
         "ack.done": "Применено",
         "ack.subCount": "Доп. команды",
+        "ack.subBadge": "+{n} доп.",
         "ack.unit": "",
         "fmt.none": "Текст",
         "ph.input": "Введите команду или скажите...",
@@ -3231,7 +3251,8 @@
       const badgeLog = document.getElementById("badgeLog");
       if (badgeLog) {
         if (working) {
-          badgeLog.textContent = `${working.percent || 5}%`;
+          const subCnt = normalizeSteerEntries(working.steers).length;
+          badgeLog.textContent = subCnt > 0 ? `${working.percent || 5}% · +${subCnt}` : `${working.percent || 5}%`;
           badgeLog.style.display = "inline-flex";
         } else {
           badgeLog.style.display = "none";
@@ -3744,7 +3765,7 @@
                 ? `<span class="ack-pill acked">✓ ${escapeHtml(t("ack.server"))}</span>`
                 : `<span class="ack-pill sending">${escapeHtml(t("ack.sending"))}</span>`);
             const steerCountBadge = steerEntries.length > 0
-              ? `<span class="fmt-tag">+${steerEntries.length}${escapeHtml(t("ack.unit"))}</span>`
+              ? `<span class="fmt-tag">${escapeHtml(t("ack.subBadge").replace("{n}", String(steerEntries.length)))}</span>`
               : "";
 
             head.innerHTML = `
@@ -4199,17 +4220,17 @@
           actions.appendChild(btnDown);
         }
 
-        // 插入当前执行（修正/补充）图标
+        // 插入当前执行（修正/补充）显式按钮（图标 + 短词）
         const btnInject = document.createElement("button");
         btnInject.type = "button";
         btnInject.className = "queue-act-btn inject";
         btnInject.title = t("queue.inject");
         btnInject.setAttribute("aria-label", t("queue.inject"));
         btnInject.innerHTML =
-          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+          `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
           `<polyline points="15 10 20 15 15 20"></polyline>` +
           `<path d="M4 4v7a4 4 0 0 0 4 4h12"></path>` +
-          `</svg>`;
+          `</svg><span>${escapeHtml(t("queue.injectShort"))}</span>`;
         btnInject.addEventListener("click", () => injectQueuedCommand(item.id));
         actions.appendChild(btnInject);
 
@@ -5306,11 +5327,15 @@
             `</div>`
           : "";
 
+        const sbSteerPill = (item.steers && item.steers.length > 0)
+          ? `<span class="fmt-tag">+${item.steers.length}</span>`
+          : "";
+
         btn.innerHTML =
           `<div class="sb-item-q">${escapeHtml(item.prompt)}</div>` +
           steersHtml +
           `<div class="sb-item-ans">${escapeHtml(item.brief)}</div>` +
-          `<div class="sb-item-meta"><span>${escapeHtml(item.timeLabel)}</span><span class="${badgeCls}">${escapeHtml(badgeTxt)}</span></div>`;
+          `<div class="sb-item-meta"><span>${escapeHtml(item.timeLabel)}</span><span class="row-gap">${sbSteerPill}<span class="${badgeCls}">${escapeHtml(badgeTxt)}</span></span></div>`;
 
         btn.addEventListener("click", () => openSidebarItem(item));
         listEl.appendChild(btn);
