@@ -2331,9 +2331,13 @@
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .row-gap { display: flex; align-items: center; gap: 6px; }
     .err-text { font-size: 12px; color: var(--danger); min-height: 16px; }
-    .qr-box { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; background: var(--bg-canvas); border: var(--border); border-radius: 9px; }
-    .qr-canvas-wrap { padding: 8px; background: #FFFFFF; border-radius: 7px; line-height: 0; }
+    .modal-qr-half { width: min(52vw, 720px); max-width: 92vw; min-height: min(50vh, 460px); max-height: 88dvh; }
+    .qr-box { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 14px; background: var(--bg-canvas); border: var(--border); border-radius: 10px; }
+    .qr-canvas-wrap { padding: 12px; background: #FFFFFF; border-radius: 9px; line-height: 0; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25); }
     .qr-canvas-wrap svg { display: block; width: 184px; height: 184px; }
+    .modal-qr-half .qr-canvas-wrap svg { width: clamp(200px, min(35vh, 35vw), 350px); height: clamp(200px, min(35vh, 35vw), 350px); }
+    .qr-cid-pill { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+    .qr-countdown { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
 
     .hist-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .hist-toolbar .ctrl-input { flex: 1; min-width: 140px; }
@@ -2465,6 +2469,16 @@
             </select>
           </div>
         </div>
+        <button id="btnShareQr" class="icon-btn" type="button" data-i18n-title="btn.shareQr" title="二维码分享（手机/大屏扫码）" aria-label="QR Code">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <path d="M14 14h3v3h-3z"></path>
+            <path d="M20 14v3h-3"></path>
+            <path d="M14 20h7"></path>
+          </svg>
+        </button>
         <button id="btnFullscreen" class="icon-btn" type="button" data-i18n-title="btn.fullscreen" title="全屏" aria-label="Toggle Fullscreen" aria-pressed="false">
           <svg id="icoFsEnter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="15 3 21 3 21 9"></polyline>
@@ -2945,6 +2959,49 @@
     </div>
   </div>
 
+  <!-- 居中半屏二维码分享弹窗（默认隐藏，点击开关显示，30 秒后自动隐藏） -->
+  <div class="modal-mask" id="qrShareModal" role="dialog" aria-modal="true">
+    <div class="modal modal-qr-half">
+      <div class="modal-head">
+        <div class="row-gap">
+          <h3 data-i18n="modal.qrShareTitle">扫码接入</h3>
+          <span class="qr-countdown" id="qrShareCountdown">30s</span>
+        </div>
+        <button id="btnCloseQrShare" class="btn btn-sm" type="button">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid-2">
+          <div class="field">
+            <label for="qrShareMode" data-i18n="qr.mode">扫码模式</label>
+            <select id="qrShareMode" class="ctrl-select">
+              <option value="mobile" data-i18n="qr.modeMobile">新手机/客户端接入 (index.html)</option>
+              <option value="screen" data-i18n="qr.modeScreen">只读大屏投屏 (screen.html 全屏)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="qrShareBase" data-i18n="qr.baseUrl">公网基址 (HTTPS)</label>
+            <input id="qrShareBase" class="ctrl-input mono" type="text" placeholder="https://jimgreen.github.io/qlz_ctrl/" />
+          </div>
+        </div>
+        <div class="qr-box">
+          <div class="qr-canvas-wrap" id="qrShareCanvasWrap"></div>
+          <span class="qr-cid-pill" id="qrShareBadge">—</span>
+        </div>
+        <div class="field">
+          <label for="qrShareUrl" data-i18n="qr.directUrl">扫码直达链接</label>
+          <div class="row-gap">
+            <input id="qrShareUrl" class="ctrl-input mono" style="flex:1;" type="text" readonly />
+            <button id="btnCopyQrShareUrl" class="btn btn-primary" type="button" data-i18n="btn.copy">复制</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot modal-foot-split">
+        <button id="btnDownloadBoundIndex" class="btn" type="button" data-i18n="qr.downloadMobile">下载离线 index.html</button>
+        <button id="btnDoneQrShare" class="btn" type="button" data-i18n="btn.cancel">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 高危操作二次确认弹窗 -->
   <div class="modal-mask" id="confirmModal" role="dialog" aria-modal="true">
     <div class="modal modal-sm">
@@ -3004,6 +3061,16 @@
         "tab.result": "结果",
         "btn.history": "历史",
         "btn.bindScreen": "投屏绑定",
+        "btn.shareQr": "二维码接入（30秒自动隐藏）",
+        "modal.qrShareTitle": "扫码接入",
+        "qr.mode": "扫码模式",
+        "qr.modeMobile": "新手机/客户端接入 (index.html)",
+        "qr.modeScreen": "只读大屏投屏 (screen.html 全屏)",
+        "qr.baseUrl": "公网基址 (HTTPS)",
+        "qr.directUrl": "扫码直达链接",
+        "qr.downloadMobile": "下载离线 index.html",
+        "qr.badgeMobile": "新端自动分配独立 Client ID",
+        "qr.badgeScreen": "只读大屏 · client_id: {cid}",
         "btn.newClientId": "换新 ID",
         "tip.copyClientId": "点击复制本机 Client ID",
         "modal.screenTitle": "投屏绑定（只读大屏）",
@@ -3165,6 +3232,16 @@
         "tab.result": "Result",
         "btn.history": "History",
         "btn.bindScreen": "Bind Screen",
+        "btn.shareQr": "QR Share (auto-hide 30s)",
+        "modal.qrShareTitle": "Scan to Connect",
+        "qr.mode": "Mode",
+        "qr.modeMobile": "New Mobile / Client (index.html)",
+        "qr.modeScreen": "Read-Only Screen (screen.html Fullscreen)",
+        "qr.baseUrl": "Public Base URL (HTTPS)",
+        "qr.directUrl": "Direct Scan URL",
+        "qr.downloadMobile": "Download Offline index.html",
+        "qr.badgeMobile": "Auto-assigns unique Client ID",
+        "qr.badgeScreen": "Read-Only · client_id: {cid}",
         "btn.newClientId": "New ID",
         "tip.copyClientId": "Click to copy Client ID",
         "modal.screenTitle": "Bind Read-Only Screen",
@@ -3326,6 +3403,16 @@
         "tab.result": "Результат",
         "btn.history": "История",
         "btn.bindScreen": "Экран (только чтение)",
+        "btn.shareQr": "QR-код (скрытие через 30с)",
+        "modal.qrShareTitle": "Подключение по QR",
+        "qr.mode": "Режим",
+        "qr.modeMobile": "Новый клиент (index.html)",
+        "qr.modeScreen": "Экран только чтение (screen.html)",
+        "qr.baseUrl": "Базовый URL (HTTPS)",
+        "qr.directUrl": "Прямая ссылка QR",
+        "qr.downloadMobile": "Скачать оффлайн index.html",
+        "qr.badgeMobile": "Новый уникальный Client ID",
+        "qr.badgeScreen": "Экран · client_id: {cid}",
         "btn.newClientId": "Новый ID",
         "tip.copyClientId": "Копировать Client ID",
         "modal.screenTitle": "Привязка экрана",
@@ -3818,36 +3905,71 @@
       return cleaned.slice(0, 48) || genDefaultClientId();
     }
 
+    function decodeCfgPayload(rawObj) {
+      if (!rawObj || typeof rawObj !== "object") return null;
+      return {
+        url: rawObj.url || rawObj.u || "",
+        prefix: rawObj.prefix || rawObj.p || "ctrl",
+        deviceId: rawObj.deviceId || rawObj.d || "pc01",
+        username: rawObj.username || rawObj.un || "",
+        password: rawObj.password || rawObj.pw || "",
+        secret: rawObj.secret || rawObj.s || ""
+      };
+    }
+
+    function applyInitialHashCfg(baseCfg) {
+      let imported = decodeCfgPayload(window.__PREBOUND_CFG__);
+      if (window.location.hash && window.location.hash.startsWith("#cfg=")) {
+        try {
+          const tok = decodeURIComponent(window.location.hash.slice(5));
+          const bin = atob(tok.trim());
+          const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+          const parsed = decodeCfgPayload(JSON.parse(new TextDecoder().decode(bytes)));
+          if (parsed) imported = parsed;
+        } catch {}
+        try {
+          history.replaceState(null, "", window.location.pathname + window.location.search);
+        } catch {}
+      }
+      if (!imported || !imported.url) return baseCfg;
+      // 严防串台：扫码导入连接配置时绝不复用来源设备的 clientId，始终保留或新生成本机独立 clientId
+      const merged = {
+        url: imported.url || baseCfg.url,
+        prefix: imported.prefix || baseCfg.prefix || "ctrl",
+        deviceId: imported.deviceId || baseCfg.deviceId || "pc01",
+        clientId: normalizeClientId(baseCfg.clientId),
+        username: imported.username || baseCfg.username,
+        password: imported.password || baseCfg.password,
+        secret: imported.secret || baseCfg.secret
+      };
+      localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(merged));
+      return merged;
+    }
+
     function loadCfg() {
+      let baseCfg = {
+        url: "", prefix: "ctrl", deviceId: "pc01",
+        clientId: genDefaultClientId(), username: "", password: "", secret: ""
+      };
       try {
         const raw = localStorage.getItem(STORAGE_KEY_CFG);
-        if (!raw) {
-          return {
-            url: "", prefix: "ctrl", deviceId: "pc01",
-            clientId: genDefaultClientId(), username: "", password: "", secret: ""
+        if (raw) {
+          const p = JSON.parse(raw);
+          baseCfg = {
+            url: p.url || "",
+            prefix: p.prefix || "ctrl",
+            deviceId: p.deviceId || "pc01",
+            clientId: normalizeClientId(p.clientId),
+            username: p.username || "",
+            password: p.password || "",
+            secret: p.secret || ""
           };
+          if (!p.clientId) localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(baseCfg));
+        } else {
+          localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(baseCfg));
         }
-        const p = JSON.parse(raw);
-        const cid = normalizeClientId(p.clientId);
-        const cfg = {
-          url: p.url || "",
-          prefix: p.prefix || "ctrl",
-          deviceId: p.deviceId || "pc01",
-          clientId: cid,
-          username: p.username || "",
-          password: p.password || "",
-          secret: p.secret || ""
-        };
-        if (!p.clientId) {
-          localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(cfg));
-        }
-        return cfg;
-      } catch {
-        return {
-          url: "", prefix: "ctrl", deviceId: "pc01",
-          clientId: genDefaultClientId(), username: "", password: "", secret: ""
-        };
-      }
+      } catch {}
+      return applyInitialHashCfg(baseCfg);
     }
 
     function isCfgValid(cfg) {
@@ -7001,6 +7123,146 @@
       }
     }
 
+    const DEFAULT_PUBLIC_BASE_DIR = "https://jimgreen.github.io/qlz_ctrl/";
+    const STORAGE_KEY_QR_BASE = "rc_proto_qr_base_v1";
+    const QR_SHARE_AUTO_HIDE_SEC = 30;
+    let qrShareHideTimer = null;
+    let qrShareTickTimer = null;
+
+    function getQrPublicBaseDir() {
+      const saved = (localStorage.getItem(STORAGE_KEY_QR_BASE) || "").trim();
+      if (saved && /^https?:\/\//i.test(saved)) return saved.replace(/\/?$/, "/");
+      if (/^https?:$/i.test(window.location.protocol)) {
+        const clean = window.location.href.split("#")[0].split("?")[0];
+        return clean.replace(/\/[^/]*\.html?$/i, "/").replace(/\/?$/, "/");
+      }
+      return DEFAULT_PUBLIC_BASE_DIR;
+    }
+
+    function closeQrShareModal() {
+      const modal = document.getElementById("qrShareModal");
+      if (modal) modal.classList.remove("open");
+      const btn = document.getElementById("btnShareQr");
+      if (btn) btn.classList.remove("is-active");
+      clearTimeout(qrShareHideTimer); qrShareHideTimer = null;
+      clearInterval(qrShareTickTimer); qrShareTickTimer = null;
+    }
+
+    async function refreshQrShareModal() {
+      const baseInput = document.getElementById("qrShareBase");
+      const rawBase = (baseInput?.value || "").trim() || getQrPublicBaseDir();
+      const baseDir = rawBase.split("#")[0].split("?")[0].replace(/\/[^/]*\.html?$/i, "/").replace(/\/?$/, "/");
+      if (/^https?:\/\//i.test(baseDir)) localStorage.setItem(STORAGE_KEY_QR_BASE, baseDir);
+
+      const mode = document.getElementById("qrShareMode")?.value || "mobile";
+      const qrWrap = document.getElementById("qrShareCanvasWrap");
+      const badgeEl = document.getElementById("qrShareBadge");
+      const urlEl = document.getElementById("qrShareUrl");
+      const dlBtn = document.getElementById("btnDownloadBoundIndex");
+
+      if (!isCfgValid(state.cfg)) {
+        if (urlEl) urlEl.value = "";
+        if (qrWrap) qrWrap.innerHTML = "";
+        return;
+      }
+
+      let fullUrl = "";
+      if (mode === "screen") {
+        const cid = state.cfg.clientId || "";
+        const readSecret = await hmacSha256Hex(state.cfg.secret, `screen:${cid}`);
+        const payload = {
+          u: state.cfg.url, p: state.cfg.prefix || "ctrl", d: state.cfg.deviceId || "pc01",
+          t: cid, un: state.cfg.username, pw: state.cfg.password, rs: readSecret, vw: "split", fs: 1
+        };
+        const bytes = new TextEncoder().encode(JSON.stringify(payload));
+        let bin = ""; bytes.forEach((b) => { bin += String.fromCharCode(b); });
+        const tok = btoa(bin);
+        fullUrl = `${baseDir}screen.html?client_id=${encodeURIComponent(cid)}&fs=1#bind=${encodeURIComponent(tok)}`;
+        if (badgeEl) badgeEl.textContent = t("qr.badgeScreen").replace("{cid}", cid);
+        if (dlBtn) dlBtn.style.display = "none";
+      } else {
+        // 导出给新控制端扫码：刻意不含 clientId，扫码打开后自动分配独立 clientId 防撞车
+        const payload = {
+          u: state.cfg.url, p: state.cfg.prefix || "ctrl", d: state.cfg.deviceId || "pc01",
+          un: state.cfg.username, pw: state.cfg.password, s: state.cfg.secret
+        };
+        const bytes = new TextEncoder().encode(JSON.stringify(payload));
+        let bin = ""; bytes.forEach((b) => { bin += String.fromCharCode(b); });
+        const tok = btoa(bin);
+        fullUrl = `${baseDir}index.html#cfg=${encodeURIComponent(tok)}`;
+        if (badgeEl) badgeEl.textContent = t("qr.badgeMobile");
+        if (dlBtn) dlBtn.style.display = "inline-flex";
+      }
+
+      if (urlEl) urlEl.value = fullUrl;
+      if (qrWrap && typeof window.qrcode === "function") {
+        try {
+          const qr = window.qrcode(0, "L");
+          qr.addData(fullUrl);
+          qr.make();
+          qrWrap.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+        } catch {
+          qrWrap.innerHTML = "";
+        }
+      }
+    }
+
+    async function openQrShareModal() {
+      if (!isCfgValid(state.cfg)) {
+        openConfigModal();
+        showToast(t("err.cfgIncomplete"), 3500, "warn");
+        return;
+      }
+      const modal = document.getElementById("qrShareModal");
+      if (modal && modal.classList.contains("open")) {
+        closeQrShareModal();
+        return;
+      }
+      setPrefsMenuOpen(false);
+      setActionMenuOpen(false);
+      const baseInput = document.getElementById("qrShareBase");
+      if (baseInput && !baseInput.value.trim()) baseInput.value = getQrPublicBaseDir();
+      modal.classList.add("open");
+      const btn = document.getElementById("btnShareQr");
+      if (btn) btn.classList.add("is-active");
+      await refreshQrShareModal();
+
+      clearTimeout(qrShareHideTimer);
+      clearInterval(qrShareTickTimer);
+      let left = QR_SHARE_AUTO_HIDE_SEC;
+      const cdEl = document.getElementById("qrShareCountdown");
+      if (cdEl) cdEl.textContent = `${left}s`;
+      qrShareTickTimer = setInterval(() => {
+        left -= 1;
+        if (cdEl) cdEl.textContent = `${Math.max(0, left)}s`;
+        if (left <= 0) closeQrShareModal();
+      }, 1000);
+      qrShareHideTimer = setTimeout(closeQrShareModal, QR_SHARE_AUTO_HIDE_SEC * 1000);
+    }
+
+    function downloadPreboundIndexHtml() {
+      if (!isCfgValid(state.cfg)) { openConfigModal(); return; }
+      const prebound = {
+        url: state.cfg.url, prefix: state.cfg.prefix || "ctrl", deviceId: state.cfg.deviceId || "pc01",
+        username: state.cfg.username, password: state.cfg.password, secret: state.cfg.secret
+      };
+      const injectScript = `<script>window.__PREBOUND_CFG__=${JSON.stringify(prebound).replace(/</g, "\\u003c")};<` + `/script>`;
+      const docClone = document.documentElement.cloneNode(true);
+      docClone.querySelectorAll(".modal-mask.open").forEach((el) => el.classList.remove("open"));
+      const rawHtml = "<!DOCTYPE html>\n" + docClone.outerHTML.replace("<head>", "<head>\n  " + injectScript);
+      downloadBlob(new Blob([rawHtml], { type: "text/html; charset=utf-8" }), "qinling_console.html");
+    }
+
+    document.getElementById("btnShareQr").addEventListener("click", openQrShareModal);
+    document.getElementById("btnCloseQrShare").addEventListener("click", closeQrShareModal);
+    document.getElementById("btnDoneQrShare").addEventListener("click", closeQrShareModal);
+    document.getElementById("qrShareMode").addEventListener("change", refreshQrShareModal);
+    document.getElementById("qrShareBase").addEventListener("input", refreshQrShareModal);
+    document.getElementById("btnCopyQrShareUrl").addEventListener("click", (e) => {
+      copyTextWithFeedback(document.getElementById("qrShareUrl").value, e.currentTarget);
+    });
+    document.getElementById("btnDownloadBoundIndex").addEventListener("click", downloadPreboundIndexHtml);
+
     document.getElementById("btnBindScreen").addEventListener("click", async () => {
       setActionMenuOpen(false);
       if (!isCfgValid(state.cfg)) {
@@ -7269,12 +7531,13 @@
     });
 
     // 模态弹窗统一支持点遮罩背景与按 Esc 关闭
-    ["historyModal", "cfgModal", "screenBindModal", "confirmModal"].forEach((id) => {
+    ["historyModal", "cfgModal", "screenBindModal", "qrShareModal", "confirmModal"].forEach((id) => {
       const mask = document.getElementById(id);
       if (!mask) return;
       mask.addEventListener("click", (e) => {
         if (e.target !== mask) return;
         if (id === "confirmModal") closeConfirmModal();
+        else if (id === "qrShareModal") closeQrShareModal();
         else mask.classList.remove("open");
       });
     });
@@ -7282,6 +7545,8 @@
       if (e.key !== "Escape") return;
       if (document.getElementById("confirmModal").classList.contains("open")) {
         closeConfirmModal();
+      } else if (document.getElementById("qrShareModal").classList.contains("open")) {
+        closeQrShareModal();
       } else if (document.getElementById("screenBindModal").classList.contains("open")) {
         document.getElementById("screenBindModal").classList.remove("open");
       } else if (document.getElementById("cfgModal").classList.contains("open")) {
