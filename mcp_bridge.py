@@ -1485,7 +1485,7 @@ class QinlingMCPBridge:
             )
 
         model = str(self.llm_cfg.get("model", "")).strip() or "antigravity"
-        timeout_sec = max(60.0, float(self.llm_cfg.get("timeout_sec", 120)))
+        timeout_sec = max(240.0, float(self.llm_cfg.get("timeout_sec", 240)))
         system_prompt = self._build_system_prompt(for_antigravity=True)
 
         raw_reply, tool_trace_rows, workspace_html = self._ag_runner.chat(
