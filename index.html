@@ -1603,7 +1603,7 @@
     .queue-list {
       display: flex;
       flex-direction: column;
-      max-height: 136px;
+      max-height: min(120px, 22vh);
       overflow-y: auto;
     }
     .queue-panel.collapsed .queue-list { display: none; }
@@ -1665,9 +1665,13 @@
       cursor: pointer;
       transition: background 140ms ease-out, color 140ms ease-out;
     }
-    .queue-act-btn:hover { background: var(--bg-subtle); color: var(--text-primary); }
-    .queue-act-btn.del:hover { background: var(--danger-soft); color: var(--danger); }
+    .queue-act-btn:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
+    .queue-act-btn.del:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
+    .queue-act-btn:disabled { opacity: 0.28; cursor: default; }
     .queue-act-btn svg { width: 14px; height: 14px; }
+    .queue-item.is-dragging { opacity: 0.45; }
+    .queue-item.drag-over-top { box-shadow: inset 0 2px 0 var(--accent); }
+    .queue-item.drag-over-bottom { box-shadow: inset 0 -2px 0 var(--accent); }
     .toast-bar { font-size: 11.5px; color: var(--warn); display: none; }
     .toast-bar.show { display: block; }
     .quick-bar {
@@ -2271,6 +2275,8 @@
         "chip.help": "/帮助",
         "engine.title": "Agent 引擎（DeepSeek Harness / Google Antigravity）",
         "queue.title": "等候序列",
+        "queue.moveUp": "上移一位",
+        "queue.moveDown": "下移一位",
         "queue.edit": "撤回到编辑态",
         "queue.delete": "删除该条指令",
         "fmt.none": "仅文字",
@@ -2381,6 +2387,8 @@
         "chip.help": "/help",
         "engine.title": "Agent Engine (DeepSeek Harness / Google Antigravity)",
         "queue.title": "Queued Commands",
+        "queue.moveUp": "Move up",
+        "queue.moveDown": "Move down",
         "queue.edit": "Recall to editor",
         "queue.delete": "Remove from queue",
         "fmt.none": "Text only",
@@ -2491,6 +2499,8 @@
         "chip.help": "/help",
         "engine.title": "Движок агента (DeepSeek Harness / Google Antigravity)",
         "queue.title": "Очередь команд",
+        "queue.moveUp": "Вверх",
+        "queue.moveDown": "Вниз",
         "queue.edit": "Вернуть в ввод",
         "queue.delete": "Удалить из очереди",
         "fmt.none": "Текст",
@@ -3755,16 +3765,65 @@
       const listEl = document.getElementById("queueList");
       if (!panel || !countEl || !listEl) return;
 
+      const feed = document.getElementById("chatFeed");
+      const shouldStickBottom = Boolean(
+        state.activeTab === "log" &&
+        feed &&
+        (hasWorkingTask() || (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90))
+      );
+
       const items = state.queuedCommands;
       countEl.textContent = String(items.length);
       panel.classList.toggle("show", items.length > 0);
       panel.classList.toggle("collapsed", state.queueCollapsed);
       listEl.innerHTML = "";
-      if (items.length === 0) return;
+      if (items.length === 0) {
+        if (shouldStickBottom) requestAnimationFrame(scrollFeedBottom);
+        return;
+      }
 
+      let draggingQueueIdx = -1;
       items.forEach((item, idx) => {
         const row = document.createElement("div");
         row.className = "queue-item";
+        if (items.length > 1) {
+          row.draggable = true;
+          row.addEventListener("dragstart", (e) => {
+            draggingQueueIdx = idx;
+            row.classList.add("is-dragging");
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", String(idx));
+            }
+          });
+          row.addEventListener("dragend", () => {
+            draggingQueueIdx = -1;
+            row.classList.remove("is-dragging");
+            listEl.querySelectorAll(".queue-item").forEach((el) => {
+              el.classList.remove("drag-over-top", "drag-over-bottom");
+            });
+          });
+          row.addEventListener("dragover", (e) => {
+            if (draggingQueueIdx === -1 || draggingQueueIdx === idx) return;
+            e.preventDefault();
+            const rect = row.getBoundingClientRect();
+            const above = (e.clientY - rect.top) < rect.height / 2;
+            row.classList.toggle("drag-over-top", above);
+            row.classList.toggle("drag-over-bottom", !above);
+          });
+          row.addEventListener("dragleave", () => {
+            row.classList.remove("drag-over-top", "drag-over-bottom");
+          });
+          row.addEventListener("drop", (e) => {
+            if (draggingQueueIdx === -1 || draggingQueueIdx === idx) return;
+            e.preventDefault();
+            const rect = row.getBoundingClientRect();
+            const above = (e.clientY - rect.top) < rect.height / 2;
+            let targetIdx = above ? idx : idx + 1;
+            if (draggingQueueIdx < targetIdx) targetIdx -= 1;
+            moveQueuedCommand(draggingQueueIdx, targetIdx);
+          });
+        }
 
         const engTag = item.engine === "deepseek" ? "DSH" : (item.engine === "antigravity" ? "AGY" : "");
         const fmtTag = item.outputFormat && item.outputFormat !== "none" ? item.outputFormat.toUpperCase() : "";
@@ -3779,6 +3838,37 @@
 
         const actions = document.createElement("div");
         actions.className = "queue-item-actions";
+
+        if (items.length > 1) {
+          // 上移图标
+          const btnUp = document.createElement("button");
+          btnUp.type = "button";
+          btnUp.className = "queue-act-btn";
+          btnUp.disabled = idx === 0;
+          btnUp.title = t("queue.moveUp");
+          btnUp.setAttribute("aria-label", t("queue.moveUp"));
+          btnUp.innerHTML =
+            `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+            `<polyline points="18 15 12 9 6 15"></polyline>` +
+            `</svg>`;
+          btnUp.addEventListener("click", () => moveQueuedCommand(idx, idx - 1));
+
+          // 下移图标
+          const btnDown = document.createElement("button");
+          btnDown.type = "button";
+          btnDown.className = "queue-act-btn";
+          btnDown.disabled = idx === items.length - 1;
+          btnDown.title = t("queue.moveDown");
+          btnDown.setAttribute("aria-label", t("queue.moveDown"));
+          btnDown.innerHTML =
+            `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+            `<polyline points="6 9 12 15 18 9"></polyline>` +
+            `</svg>`;
+          btnDown.addEventListener("click", () => moveQueuedCommand(idx, idx + 1));
+
+          actions.appendChild(btnUp);
+          actions.appendChild(btnDown);
+        }
 
         // 图标 1：撤回到编辑态
         const btnEdit = document.createElement("button");
@@ -3814,6 +3904,9 @@
         row.appendChild(actions);
         listEl.appendChild(row);
       });
+      if (shouldStickBottom) {
+        requestAnimationFrame(scrollFeedBottom);
+      }
     }
 
     function enqueueCommand(text, engine, outputFormat) {
@@ -3853,6 +3946,14 @@
         inputEl.focus();
         inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
       }
+    }
+
+    function moveQueuedCommand(fromIdx, toIdx) {
+      const len = state.queuedCommands.length;
+      if (fromIdx < 0 || fromIdx >= len || toIdx < 0 || toIdx >= len || fromIdx === toIdx) return;
+      const [moved] = state.queuedCommands.splice(fromIdx, 1);
+      state.queuedCommands.splice(toIdx, 0, moved);
+      renderCommandQueue();
     }
 
     function removeQueuedCommand(queueId) {
@@ -4723,9 +4824,34 @@
 
     function autoResizeInput() {
       const el = document.getElementById("chatInput");
+      const feed = document.getElementById("chatFeed");
+      const stick = Boolean(
+        state.activeTab === "log" &&
+        feed &&
+        (hasWorkingTask() || (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90))
+      );
       el.style.height = "36px";
       el.style.height = Math.min(108, el.scrollHeight) + "px";
+      if (stick) requestAnimationFrame(scrollFeedBottom);
     }
+
+    // 监听消息区高度收缩（如等候序列展开或窗口变矮），自动补偿贴底避免遮挡正在执行的命令
+    (function initFeedResizeStick() {
+      const feed = document.getElementById("chatFeed");
+      if (!feed || typeof ResizeObserver === "undefined") return;
+      let prevHeight = feed.clientHeight;
+      let pinnedBottom = true;
+      feed.addEventListener("scroll", () => {
+        pinnedBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 80;
+      }, { passive: true });
+      new ResizeObserver(() => {
+        const nextHeight = feed.clientHeight;
+        if (nextHeight < prevHeight && state.activeTab === "log" && (pinnedBottom || hasWorkingTask())) {
+          feed.scrollTop = feed.scrollHeight;
+        }
+        prevHeight = nextHeight;
+      }).observe(feed);
+    })();
 
     // 分页按钮手动切换
     document.getElementById("tabBtnLog").addEventListener("click", () => switchTab("log"));
