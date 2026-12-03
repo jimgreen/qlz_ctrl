@@ -205,7 +205,7 @@
     }
     .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
-    /* ==================== 主工作台：手机/竖屏PAD单栏 <-> 横屏PAD/桌面双栏 ==================== */
+    /* ==================== 主工作台：全端统一上下结构 + 单行双分页标签 ==================== */
     .workspace {
       flex: 1;
       min-height: 0;
@@ -214,14 +214,14 @@
       overflow: hidden;
     }
 
-    /* 仅窄屏显示的「日志 / 结果」单行分页栏 */
-    .mobile-tab-bar {
+    /* 顶部单行分页栏（桌面 / PAD / 手机全端统一） */
+    .stage-tab-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       height: 36px;
-      padding: 0 10px;
+      padding: 0 12px;
       background: var(--bg-surface);
       border-bottom: var(--border);
       flex-shrink: 0;
@@ -271,28 +271,6 @@
     }
     .tab-pill-ok { background: var(--ok-soft); color: var(--ok); }
 
-    /* 宽屏子面板标题栏（窄屏下隐藏） */
-    .pane-head {
-      display: none;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      height: 34px;
-      padding: 0 12px;
-      background: var(--bg-surface);
-      border-bottom: var(--border);
-      flex-shrink: 0;
-    }
-    .pane-head-title {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--text-secondary);
-      white-space: nowrap;
-    }
-
     .tab-tools {
       display: flex;
       align-items: center;
@@ -307,18 +285,11 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 320px;
+      max-width: 360px;
     }
 
-    /* 主分栏容器（窄屏 flex 纵向堆叠，宽屏 CSS Grid 左右双栏） */
-    .split-stage {
-      flex: 1;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    .chat-col {
+    /* 单主区内容容器（上方铺满 80%+ 视口，下方固定输入区） */
+    .stage-body {
       flex: 1;
       min-height: 0;
       display: flex;
@@ -326,50 +297,17 @@
       overflow: hidden;
       background: var(--bg-canvas);
     }
-    .result-col {
-      display: none;
-      flex: 1;
-      min-height: 0;
-      flex-direction: column;
-      overflow: hidden;
-      background: var(--bg-canvas);
-    }
-    .split-resizer {
-      display: none;
-      width: 6px;
-      cursor: col-resize;
-      background: var(--bg-surface);
-      position: relative;
-      flex-shrink: 0;
-      user-select: none;
-    }
-    .split-resizer::after {
-      content: "";
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: 2px;
-      width: 2px;
-      background: rgba(255, 255, 255, 0.08);
-      transition: background 150ms ease-out;
-    }
-    .split-resizer:hover::after,
-    .split-resizer.dragging::after {
-      background: var(--accent);
-    }
-
-    /* 窄屏单栏切换规则：结果页激活时隐藏对话区，保留底部输入区随时可点 */
-    .workspace.mode-result .chat-col > .tab-pane { display: none; }
-    .workspace.mode-result .chat-col { flex: 0 0 auto; }
-    .workspace.mode-result .result-col { display: flex; flex: 1; }
 
     /* 分页内容容器 */
     .tab-pane {
+      display: none;
       flex: 1;
       min-height: 0;
-      display: flex;
       flex-direction: column;
       overflow: hidden;
+    }
+    .tab-pane.active {
+      display: flex;
     }
 
     /* ==================== 对话流与富文本气泡 ==================== */
@@ -890,32 +828,13 @@
     .hist-table-wrap tbody tr:nth-child(even) { background: var(--table-stripe); }
     .hist-table-wrap tbody tr:hover { background: var(--table-hover); }
 
-    /* ==================== 响应式断点：电脑宽屏 & 横屏 PAD 双栏工作台 ==================== */
+    /* ==================== 响应式断点：大屏阅读微调（保持统一上下结构） ==================== */
     @media (min-width: 960px) {
-      .mobile-tab-bar { display: none; }
-      .pane-head { display: flex; }
-      .split-stage {
-        display: grid;
-        grid-template-columns: var(--chat-pane-w, 46%) 6px minmax(0, 1fr);
-        flex-direction: row;
-      }
-      .split-resizer { display: block; }
-      .workspace.mode-result .chat-col,
-      .chat-col {
-        display: flex;
-        flex: none;
-        height: 100%;
-        min-width: 0;
-      }
-      .workspace.mode-result .chat-col > .tab-pane { display: flex; }
-      .workspace.mode-result .result-col,
-      .result-col {
-        display: flex;
-        flex: none;
-        height: 100%;
-        min-width: 0;
-      }
-      .bubble-wrap { max-width: 90%; }
+      .chat-feed { padding: 14px 24px 16px; }
+      .msg-row { width: 100%; max-width: 960px; margin: 0 auto; }
+      .result-doc-view { max-width: 980px; width: 100%; margin: 0 auto; }
+      .composer { padding: 8px 24px 10px; }
+      .bubble-wrap { max-width: min(86%, 860px); }
     }
 
     /* ==================== 竖屏 PAD（641px - 959px） ==================== */
@@ -1007,10 +926,10 @@
       </div>
     </div>
 
-    <!-- ==================== 主工作台（窄屏双 Tab / 宽屏左右双栏） ==================== -->
+    <!-- ==================== 主工作台（全端统一上下结构 + 双分页标签） ==================== -->
     <main class="workspace" id="workspace">
-      <!-- 仅手机/竖屏 PAD 显示的双分页栏 -->
-      <div class="mobile-tab-bar">
+      <!-- 顶部单行分页栏：左侧 日志/结果 切换，右侧结果直览工具 -->
+      <div class="stage-tab-bar">
         <div class="tab-group" role="tablist">
           <button id="tabBtnLog" class="tab-btn active" type="button" role="tab" aria-selected="true">
             <span data-i18n="tab.log">日志</span>
@@ -1021,84 +940,58 @@
             <span id="badgeResult" class="tab-pill tab-pill-ok" style="display:none;"></span>
           </button>
         </div>
-        <div class="tab-tools" id="resultToolsMobile" style="display:none;">
-          <span class="result-file-tag" id="resultFileTagMobile" title="">—</span>
-          <button id="btnResultOpenExtMobile" class="btn btn-sm" type="button" style="display:none;" data-i18n="btn.open">新窗口</button>
-          <button id="btnResultDownloadMobile" class="btn btn-sm btn-primary" type="button" style="display:none;" data-i18n="btn.download">下载</button>
+        <div class="tab-tools" id="resultTools" style="display:none;">
+          <span class="result-file-tag" id="resultFileTag" title="">—</span>
+          <button id="btnResultMode" class="btn btn-sm" type="button" style="display:none;" data-i18n="btn.viewSource">原文</button>
+          <button id="btnResultOpenExt" class="btn btn-sm" type="button" style="display:none;" data-i18n="btn.open">新窗口</button>
+          <button id="btnResultDownload" class="btn btn-sm btn-primary" type="button" style="display:none;" data-i18n="btn.download">下载</button>
         </div>
       </div>
 
-      <div class="split-stage" id="splitStage">
-        <!-- 左栏：对话流 + 底部输入区 -->
-        <section class="chat-col">
-          <div class="pane-head">
-            <span class="pane-head-title">
-              <span data-i18n="pane.chat">对话与过程日志</span>
-              <span id="badgeLogDesktop" class="tab-pill" style="display:none;"></span>
-            </span>
+      <!-- 上方主区：日志页 / 结果页 -->
+      <div class="stage-body">
+        <div id="paneLog" class="tab-pane active" role="tabpanel">
+          <div class="chat-feed" id="chatFeed"></div>
+        </div>
+        <div id="paneResult" class="tab-pane" role="tabpanel">
+          <div class="result-viewport" id="resultViewport">
+            <div class="result-empty">—</div>
           </div>
-
-          <div id="paneLog" class="tab-pane active" role="tabpanel">
-            <div class="chat-feed" id="chatFeed"></div>
-          </div>
-
-          <footer class="composer">
-            <div class="toast-bar" id="toastBar"></div>
-            <div class="quick-bar">
-              <div class="quick-chips">
-                <button class="chip chip-reset" type="button" data-cmd="/新对话" data-i18n="chip.reset">/新对话</button>
-                <button class="chip" type="button" data-cmd="/巡检" data-i18n="chip.health">/巡检</button>
-                <button class="chip" type="button" data-cmd="/总览" data-i18n="chip.overview">/总览</button>
-                <button class="chip" type="button" data-cmd="/服务" data-i18n="chip.services">/服务</button>
-                <button class="chip" type="button" data-cmd="/工具" data-i18n="chip.tools">/工具</button>
-                <button class="chip" type="button" data-cmd="/帮助" data-i18n="chip.help">/帮助</button>
-              </div>
-              <select id="selFormat" class="ctrl-select" style="height:24px;font-size:12px;" aria-label="Output format">
-                <option value="html">HTML</option>
-                <option value="pdf">PDF</option>
-                <option value="docx">Word</option>
-                <option value="none" data-i18n="fmt.none">仅文字</option>
-              </select>
-            </div>
-            <div class="input-row">
-              <button id="btnVoice" class="btn input-btn-sq" type="button" data-i18n-title="btn.voice" title="语音输入">
-                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                  <line x1="12" y1="19" x2="12" y2="23"></line>
-                  <line x1="8" y1="23" x2="16" y2="23"></line>
-                </svg>
-              </button>
-              <textarea id="chatInput" class="chat-input" rows="1" data-i18n-placeholder="ph.input" placeholder="输入或语音说出指令..."></textarea>
-              <button id="btnSend" class="btn btn-primary input-btn-sq" type="button" data-i18n="btn.send">发送</button>
-            </div>
-          </footer>
-        </section>
-
-        <!-- 宽屏中间拖拽调宽分隔轨 -->
-        <div class="split-resizer" id="splitResizer" data-i18n-title="resizer.tip" title="拖拽调整宽度，双击复位"></div>
-
-        <!-- 右栏：结果直览区 -->
-        <section class="result-col">
-          <div class="pane-head">
-            <span class="pane-head-title">
-              <span data-i18n="pane.result">结果直览</span>
-              <span id="badgeResultDesktop" class="tab-pill tab-pill-ok" style="display:none;"></span>
-            </span>
-            <div class="tab-tools" id="resultTools" style="display:none;">
-              <span class="result-file-tag" id="resultFileTag" title="">—</span>
-              <button id="btnResultOpenExt" class="btn btn-sm" type="button" style="display:none;" data-i18n="btn.open">新窗口</button>
-              <button id="btnResultDownload" class="btn btn-sm btn-primary" type="button" style="display:none;" data-i18n="btn.download">下载</button>
-            </div>
-          </div>
-
-          <div id="paneResult" class="tab-pane" role="tabpanel">
-            <div class="result-viewport" id="resultViewport">
-              <div class="result-empty">—</div>
-            </div>
-          </div>
-        </section>
+        </div>
       </div>
+
+      <!-- 下方固定：语音 + 文字输入区 -->
+      <footer class="composer">
+        <div class="toast-bar" id="toastBar"></div>
+        <div class="quick-bar">
+          <div class="quick-chips">
+            <button class="chip chip-reset" type="button" data-cmd="/新对话" data-i18n="chip.reset">/新对话</button>
+            <button class="chip" type="button" data-cmd="/巡检" data-i18n="chip.health">/巡检</button>
+            <button class="chip" type="button" data-cmd="/总览" data-i18n="chip.overview">/总览</button>
+            <button class="chip" type="button" data-cmd="/服务" data-i18n="chip.services">/服务</button>
+            <button class="chip" type="button" data-cmd="/工具" data-i18n="chip.tools">/工具</button>
+            <button class="chip" type="button" data-cmd="/帮助" data-i18n="chip.help">/帮助</button>
+          </div>
+          <select id="selFormat" class="ctrl-select" style="height:24px;font-size:12px;" aria-label="Output format">
+            <option value="html">HTML</option>
+            <option value="pdf">PDF</option>
+            <option value="docx">Word</option>
+            <option value="none" data-i18n="fmt.none">仅文字</option>
+          </select>
+        </div>
+        <div class="input-row">
+          <button id="btnVoice" class="btn input-btn-sq" type="button" data-i18n-title="btn.voice" title="语音输入">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="23"></line>
+              <line x1="8" y1="23" x2="16" y2="23"></line>
+            </svg>
+          </button>
+          <textarea id="chatInput" class="chat-input" rows="1" data-i18n-placeholder="ph.input" placeholder="输入或语音说出指令..."></textarea>
+          <button id="btnSend" class="btn btn-primary input-btn-sq" type="button" data-i18n="btn.send">发送</button>
+        </div>
+      </footer>
     </main>
   </div>
 
@@ -1232,8 +1125,11 @@
         "btn.send": "发送",
         "btn.voice": "语音输入",
         "btn.view": "查看",
+        "btn.viewSource": "原文",
+        "btn.viewRender": "网页",
         "btn.open": "新窗口",
         "btn.download": "下载",
+        "embed.htmlLabel": "交互式网页",
         "btn.fetch": "拉取",
         "btn.syncPc": "拉取电脑历史",
         "btn.clearLocal": "清空本地",
@@ -1304,8 +1200,11 @@
         "btn.send": "Send",
         "btn.voice": "Voice Input",
         "btn.view": "View",
+        "btn.viewSource": "Source",
+        "btn.viewRender": "Render",
         "btn.open": "New Tab",
         "btn.download": "Download",
+        "embed.htmlLabel": "Interactive HTML",
         "btn.fetch": "Fetch",
         "btn.syncPc": "Sync PC History",
         "btn.clearLocal": "Clear Local",
@@ -1376,8 +1275,11 @@
         "btn.send": "Отпр.",
         "btn.voice": "Голосовой ввод",
         "btn.view": "Открыть",
+        "btn.viewSource": "Текст",
+        "btn.viewRender": "Страница",
         "btn.open": "Вкладка",
         "btn.download": "Скачать",
+        "embed.htmlLabel": "HTML-страница",
         "btn.fetch": "Загрузить",
         "btn.syncPc": "Синхр. с ПК",
         "btn.clearLocal": "Очистить",
@@ -1736,24 +1638,54 @@
       }
     }
 
-    /* ==================== 5. 分页标签切换与结果页直览 ==================== */
-    function isDesktopSplit() {
-      return window.innerWidth >= 960;
+    /* ==================== 5. 分页标签切换、内嵌 HTML 提取与结果页直览 ==================== */
+    function extractEmbeddedHtml(rawText) {
+      const src = String(rawText == null ? "" : rawText).replace(/\r\n?/g, "\n");
+      const re = /```(?:html|htm)?\s*\n([\s\S]*?)```/gi;
+      let match;
+      while ((match = re.exec(src)) !== null) {
+        const body = (match[1] || "").trim();
+        if (/(?:<!doctype\s+html|<html[\s>])/i.test(body) && /<\/html>/i.test(body)) {
+          const titleMatch = body.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+          const title = (titleMatch && titleMatch[1] ? titleMatch[1].trim() : "") || t("embed.htmlLabel");
+          const fnameMatch = src.match(/([A-Za-z0-9_\-]+\.html?)\b/i);
+          const filename = fnameMatch ? fnameMatch[1] : "report.html";
+          const size = new TextEncoder().encode(body).length;
+          const textWithoutHtml = (src.slice(0, match.index) + "\n" + src.slice(match.index + match[0].length))
+            .replace(/\n{3,}/g, "\n\n")
+            .trim();
+          return { html: body, title, filename, size, textWithoutHtml };
+        }
+      }
+      return null;
+    }
+
+    function getActiveDownloadable() {
+      const res = state.currentResult;
+      if (!res) return null;
+      if (res.fileRecord && res.fileRecord.blob) {
+        return { blob: res.fileRecord.blob, filename: res.fileRecord.filename, format: res.fileRecord.format || "" };
+      }
+      if (res.embeddedHtml) {
+        return {
+          blob: new Blob([res.embeddedHtml.html], { type: "text/html; charset=utf-8" }),
+          filename: res.embeddedHtml.filename,
+          format: "html"
+        };
+      }
+      return null;
     }
 
     function syncResultToolbarVisibility() {
-      const hasRes = Boolean(state.currentResult);
-      const isResultTab = state.activeTab === "result";
-      const deskTools = document.getElementById("resultTools");
-      const mobTools = document.getElementById("resultToolsMobile");
-      if (deskTools) deskTools.style.display = hasRes ? "flex" : "none";
-      if (mobTools) mobTools.style.display = (!isDesktopSplit() && isResultTab && hasRes) ? "flex" : "none";
+      const tools = document.getElementById("resultTools");
+      if (!tools) return;
+      const show = state.activeTab === "result" && Boolean(state.currentResult);
+      tools.style.display = show ? "flex" : "none";
     }
 
     function switchTab(tab) {
       state.activeTab = tab === "result" ? "result" : "log";
       const isLog = state.activeTab === "log";
-      const ws = document.getElementById("workspace");
 
       document.getElementById("tabBtnLog").classList.toggle("active", isLog);
       document.getElementById("tabBtnLog").setAttribute("aria-selected", String(isLog));
@@ -1762,9 +1694,6 @@
 
       document.getElementById("paneLog").classList.toggle("active", isLog);
       document.getElementById("paneResult").classList.toggle("active", !isLog);
-      if (ws) {
-        ws.classList.toggle("mode-result", !isLog && !isDesktopSplit());
-      }
       syncResultToolbarVisibility();
 
       if (isLog) {
@@ -1774,30 +1703,35 @@
 
     function updateTabBadges() {
       const working = state.messages.find((m) => m.role === "pc" && m.status === "working");
-      ["badgeLog", "badgeLogDesktop"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (!el) return;
+      const badgeLog = document.getElementById("badgeLog");
+      if (badgeLog) {
         if (working) {
-          el.textContent = `${working.percent || 5}%`;
-          el.style.display = "inline-flex";
+          badgeLog.textContent = `${working.percent || 5}%`;
+          badgeLog.style.display = "inline-flex";
         } else {
-          el.style.display = "none";
+          badgeLog.style.display = "none";
         }
-      });
+      }
 
-      const resLabel = state.currentResult && state.currentResult.fileMeta
-        ? (state.currentResult.fileMeta.format || "TXT").toUpperCase()
-        : (state.currentResult ? "TXT" : "");
-      ["badgeResult", "badgeResultDesktop"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        if (resLabel) {
-          el.textContent = resLabel;
-          el.style.display = "inline-flex";
-        } else {
-          el.style.display = "none";
+      const badgeRes = document.getElementById("badgeResult");
+      if (badgeRes) {
+        let resLabel = "";
+        if (state.currentResult) {
+          if (state.currentResult.fileMeta) {
+            resLabel = (state.currentResult.fileMeta.format || "TXT").toUpperCase();
+          } else if (state.currentResult.embeddedHtml) {
+            resLabel = "HTML";
+          } else {
+            resLabel = "TXT";
+          }
         }
-      });
+        if (resLabel) {
+          badgeRes.textContent = resLabel;
+          badgeRes.style.display = "inline-flex";
+        } else {
+          badgeRes.style.display = "none";
+        }
+      }
     }
 
     function revokeActiveBlobUrl() {
@@ -1812,11 +1746,14 @@
       if (msg.file && msg.file.file_id) {
         fileRecord = await localDb.getFile(msg.file.file_id);
       }
+      const embeddedHtml = !fileRecord ? extractEmbeddedHtml(msg.text || "") : null;
       state.currentResult = {
-        title: msg.promptText || msg.file?.filename || "Result",
+        title: (embeddedHtml && embeddedHtml.title) || msg.promptText || msg.file?.filename || "Result",
         text: msg.text || "",
         fileMeta: msg.file || null,
-        fileRecord
+        fileRecord,
+        embeddedHtml,
+        showSource: false
       };
       await renderResultPane(state.currentResult);
       updateTabBadges();
@@ -1838,7 +1775,9 @@
           mime: fileRecord.mime,
           size: fileRecord.size
         },
-        fileRecord
+        fileRecord,
+        embeddedHtml: null,
+        showSource: false
       };
       await renderResultPane(state.currentResult);
       updateTabBadges();
@@ -1851,34 +1790,46 @@
     async function renderResultPane(res) {
       revokeActiveBlobUrl();
       const vp = document.getElementById("resultViewport");
-      const tags = [document.getElementById("resultFileTag"), document.getElementById("resultFileTagMobile")].filter(Boolean);
-      const openBtns = [document.getElementById("btnResultOpenExt"), document.getElementById("btnResultOpenExtMobile")].filter(Boolean);
-      const dlBtns = [document.getElementById("btnResultDownload"), document.getElementById("btnResultDownloadMobile")].filter(Boolean);
+      const tag = document.getElementById("resultFileTag");
+      const modeBtn = document.getElementById("btnResultMode");
+      const openBtn = document.getElementById("btnResultOpenExt");
+      const dlBtn = document.getElementById("btnResultDownload");
 
       if (!res) {
         vp.innerHTML = `<div class="result-empty">—</div>`;
-        tags.forEach((el) => { el.textContent = "—"; el.title = ""; });
-        openBtns.forEach((el) => { el.style.display = "none"; });
-        dlBtns.forEach((el) => { el.style.display = "none"; });
+        tag.textContent = "—";
+        tag.title = "";
+        modeBtn.style.display = "none";
+        openBtn.style.display = "none";
+        dlBtn.style.display = "none";
         syncResultToolbarVisibility();
         return;
       }
 
       const rec = res.fileRecord;
       const meta = res.fileMeta;
-      const fmt = ((rec && rec.format) || (meta && meta.format) || (meta && meta.filename && meta.filename.split(".").pop()) || "").toLowerCase();
+      const embed = res.embeddedHtml;
+      const fmt = ((rec && rec.format) || (meta && meta.format) || (meta && meta.filename && meta.filename.split(".").pop()) || (embed ? "html" : "")).toLowerCase();
 
       if (rec && rec.blob) {
-        const label = `${rec.filename} (${formatBytes(rec.size)})`;
-        tags.forEach((el) => { el.textContent = label; el.title = rec.filename; });
-        dlBtns.forEach((el) => { el.style.display = "inline-flex"; });
-        const canOpen = (fmt === "html" || fmt === "pdf") ? "inline-flex" : "none";
-        openBtns.forEach((el) => { el.style.display = canOpen; });
+        tag.textContent = `${rec.filename} (${formatBytes(rec.size)})`;
+        tag.title = rec.filename;
+        modeBtn.style.display = "none";
+        dlBtn.style.display = "inline-flex";
+        openBtn.style.display = (fmt === "html" || fmt === "pdf") ? "inline-flex" : "none";
+      } else if (embed) {
+        tag.textContent = `${embed.filename} (${formatBytes(embed.size)})`;
+        tag.title = embed.title;
+        modeBtn.style.display = "inline-flex";
+        modeBtn.textContent = res.showSource ? t("btn.viewRender") : t("btn.viewSource");
+        openBtn.style.display = "inline-flex";
+        dlBtn.style.display = "inline-flex";
       } else {
-        const label = res.title || "—";
-        tags.forEach((el) => { el.textContent = label; el.title = res.title || ""; });
-        dlBtns.forEach((el) => { el.style.display = "none"; });
-        openBtns.forEach((el) => { el.style.display = "none"; });
+        tag.textContent = res.title || "—";
+        tag.title = res.title || "";
+        modeBtn.style.display = "none";
+        dlBtn.style.display = "none";
+        openBtn.style.display = "none";
       }
 
       syncResultToolbarVisibility();
@@ -1890,6 +1841,15 @@
         iframe.className = "result-iframe";
         iframe.setAttribute("sandbox", "allow-scripts");
         iframe.srcdoc = htmlText;
+        vp.appendChild(iframe);
+        return;
+      }
+
+      if (!rec && embed && !res.showSource) {
+        const iframe = document.createElement("iframe");
+        iframe.className = "result-iframe";
+        iframe.setAttribute("sandbox", "allow-scripts");
+        iframe.srcdoc = embed.html;
         vp.appendChild(iframe);
         return;
       }
@@ -2220,14 +2180,45 @@
             bubble.appendChild(pBox);
           }
 
-          if (m.text) {
+          const embeddedHtml = !m.file && m.text ? extractEmbeddedHtml(m.text) : null;
+          const displayText = embeddedHtml ? embeddedHtml.textWithoutHtml : m.text;
+
+          if (displayText) {
             const textEl = document.createElement("div");
             textEl.className = "md-body";
-            textEl.innerHTML = renderMarkdown(m.text);
+            textEl.innerHTML = renderMarkdown(displayText);
             bubble.appendChild(textEl);
           }
 
-          if (m.file) {
+          if (embeddedHtml) {
+            const card = document.createElement("div");
+            card.className = "file-card";
+            card.innerHTML = `
+              <div class="file-left">
+                <div class="file-badge fb-html">HTML</div>
+                <div class="file-info">
+                  <div class="file-name" title="${escapeHtml(embeddedHtml.title)}">${escapeHtml(embeddedHtml.title)}</div>
+                  <div class="file-meta">${escapeHtml(embeddedHtml.filename)} · ${escapeHtml(formatBytes(embeddedHtml.size))}</div>
+                </div>
+              </div>
+              <div class="file-actions"></div>
+            `;
+            const actWrap = card.querySelector(".file-actions");
+            const bView = document.createElement("button");
+            bView.className = "btn btn-sm btn-primary";
+            bView.textContent = t("btn.view");
+            bView.addEventListener("click", () => loadResultForMessage(m, true));
+            actWrap.appendChild(bView);
+
+            const bDl = document.createElement("button");
+            bDl.className = "btn btn-sm";
+            bDl.textContent = t("btn.download");
+            bDl.addEventListener("click", () => {
+              downloadBlob(new Blob([embeddedHtml.html], { type: "text/html; charset=utf-8" }), embeddedHtml.filename);
+            });
+            actWrap.appendChild(bDl);
+            bubble.appendChild(card);
+          } else if (m.file) {
             const f = m.file;
             const fmt = (f.format || f.filename.split(".").pop() || "file").toLowerCase();
             const badgeCls = fmt === "pdf" ? "fb-pdf" : (fmt === "docx" ? "fb-docx" : "fb-html");
@@ -2845,81 +2836,25 @@
     document.getElementById("tabBtnLog").addEventListener("click", () => switchTab("log"));
     document.getElementById("tabBtnResult").addEventListener("click", () => switchTab("result"));
 
-    // 结果页顶栏「新窗口」与「下载」按钮（桌面端与移动端同步绑定）
-    function handleResultDownload() {
-      if (state.currentResult && state.currentResult.fileRecord) {
-        const rec = state.currentResult.fileRecord;
-        downloadBlob(rec.blob, rec.filename);
+    // 结果页顶栏「原文/网页」、「新窗口」与「下载」按钮
+    document.getElementById("btnResultMode").addEventListener("click", () => {
+      if (state.currentResult && state.currentResult.embeddedHtml) {
+        state.currentResult.showSource = !state.currentResult.showSource;
+        renderResultPane(state.currentResult);
       }
-    }
-    function handleResultOpenExt() {
-      if (state.currentResult && state.currentResult.fileRecord) {
-        const rec = state.currentResult.fileRecord;
-        const url = URL.createObjectURL(rec.blob);
-        const w = window.open(url, "_blank");
-        if (!w) downloadBlob(rec.blob, rec.filename);
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
-      }
-    }
-    ["btnResultDownload", "btnResultDownloadMobile"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.addEventListener("click", handleResultDownload);
     });
-    ["btnResultOpenExt", "btnResultOpenExtMobile"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.addEventListener("click", handleResultOpenExt);
+    document.getElementById("btnResultDownload").addEventListener("click", () => {
+      const dl = getActiveDownloadable();
+      if (dl) downloadBlob(dl.blob, dl.filename);
     });
-
-    // 宽屏双栏拖拽调宽 + 双击复位 + 持久化
-    const STORAGE_KEY_SPLIT = "rc_proto_split_w_v1";
-    function initSplitResizer() {
-      const resizer = document.getElementById("splitResizer");
-      const stage = document.getElementById("splitStage");
-      if (!resizer || !stage) return;
-
-      const saved = parseFloat(localStorage.getItem(STORAGE_KEY_SPLIT) || "");
-      if (!Number.isNaN(saved) && saved >= 30 && saved <= 68) {
-        document.documentElement.style.setProperty("--chat-pane-w", `${saved}%`);
-      }
-
-      let dragging = false;
-      const applyWidth = (clientX) => {
-        const rect = stage.getBoundingClientRect();
-        if (rect.width <= 0) return;
-        const pct = Math.max(30, Math.min(68, ((clientX - rect.left) / rect.width) * 100));
-        const rounded = Math.round(pct * 10) / 10;
-        document.documentElement.style.setProperty("--chat-pane-w", `${rounded}%`);
-        localStorage.setItem(STORAGE_KEY_SPLIT, String(rounded));
-      };
-
-      resizer.addEventListener("mousedown", (e) => {
-        if (!isDesktopSplit()) return;
-        dragging = true;
-        resizer.classList.add("dragging");
-        document.body.classList.add("resizing-split");
-        document.body.style.userSelect = "none";
-        e.preventDefault();
-      });
-      window.addEventListener("mousemove", (e) => {
-        if (dragging) applyWidth(e.clientX);
-      });
-      window.addEventListener("mouseup", () => {
-        if (!dragging) return;
-        dragging = false;
-        resizer.classList.remove("dragging");
-        document.body.classList.remove("resizing-split");
-        document.body.style.userSelect = "";
-      });
-      resizer.addEventListener("dblclick", () => {
-        document.documentElement.style.setProperty("--chat-pane-w", "46%");
-        localStorage.setItem(STORAGE_KEY_SPLIT, "46");
-      });
-      window.addEventListener("resize", () => {
-        const ws = document.getElementById("workspace");
-        if (ws) ws.classList.toggle("mode-result", state.activeTab === "result" && !isDesktopSplit());
-        syncResultToolbarVisibility();
-      });
-    }
+    document.getElementById("btnResultOpenExt").addEventListener("click", () => {
+      const dl = getActiveDownloadable();
+      if (!dl) return;
+      const url = URL.createObjectURL(dl.blob);
+      const w = window.open(url, "_blank");
+      if (!w) downloadBlob(dl.blob, dl.filename);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    });
 
     document.getElementById("langSelect").addEventListener("change", (e) => {
       currentLang = e.target.value;
@@ -3070,7 +3005,6 @@
 
     /* ==================== 11. 初始化启动 ==================== */
     (async function boot() {
-      initSplitResizer();
       initVoiceInput();
       await localDb.init();
       state.messages = await localDb.getAllMsgs();
