@@ -936,12 +936,21 @@
     .sb-search-bar {
       padding: 6px 8px;
       border-bottom: var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
       flex-shrink: 0;
     }
+    .sb-filter-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
     .sb-search-input {
-      width: 100%;
+      flex: 1;
+      min-width: 0;
       height: 26px;
-      padding: 0 8px;
+      padding: 0 7px;
       font-size: 12px;
       background: var(--bg-canvas);
       border: var(--border-strong);
@@ -952,6 +961,108 @@
       border-color: var(--accent);
       box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.16);
     }
+    .sb-time-select {
+      height: 26px;
+      padding: 0 5px;
+      font-size: 11.5px;
+      max-width: 86px;
+      flex-shrink: 0;
+    }
+    .sb-date-range {
+      display: none;
+      align-items: center;
+      gap: 4px;
+    }
+    .sb-date-range.open { display: flex; }
+    .sb-date-input {
+      flex: 1;
+      min-width: 0;
+      height: 24px;
+      padding: 0 4px;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      background: var(--bg-canvas);
+      border: var(--border-strong);
+      border-radius: 5px;
+      color: var(--text-primary);
+      outline: none;
+    }
+    .sb-date-input:focus { border-color: var(--accent); }
+    .sb-date-sep { font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
+
+    /* 历史项右上角定点删除按钮 */
+    .sb-item-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .sb-item-del {
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      opacity: 0.25;
+      transition: opacity 130ms ease, background 130ms ease, color 130ms ease;
+    }
+    .sb-item:hover .sb-item-del,
+    .sb-item:focus-within .sb-item-del,
+    .sb-item.is-selected .sb-item-del { opacity: 0.9; }
+    .sb-item-del:hover {
+      opacity: 1;
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+    .sb-item-del svg { width: 13px; height: 13px; }
+    @media (hover: none) {
+      .sb-item-del { opacity: 0.78; }
+    }
+
+    /* 历史栏右键菜单 */
+    .ctx-menu {
+      position: fixed;
+      z-index: 220;
+      min-width: 158px;
+      padding: 4px;
+      background: var(--bg-surface);
+      border: var(--border-strong);
+      border-radius: 8px;
+      box-shadow: var(--shadow-card);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .ctx-menu.open { display: flex; }
+    .ctx-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+      height: 28px;
+      padding: 0 8px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 12px;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .ctx-item:hover { background: var(--bg-subtle); }
+    .ctx-item.danger { color: var(--danger); }
+    .ctx-item.danger:hover { background: var(--danger-soft); }
+    .ctx-item svg { width: 13px; height: 13px; flex-shrink: 0; }
+    .ctx-sep { height: 1px; background: var(--bg-subtle); margin: 2px 4px; }
 
     .sb-list {
       flex: 1;
@@ -1002,6 +1113,8 @@
       border-color: rgba(56, 189, 248, 0.25);
     }
     .sb-item-q {
+      flex: 1;
+      min-width: 0;
       font-size: 12.5px;
       font-weight: 500;
       color: var(--text-primary);
@@ -2201,7 +2314,22 @@
           </div>
         </div>
         <div class="sb-search-bar">
-          <input id="sbSearchInput" class="sb-search-input" type="search" data-i18n-placeholder="sidebar.search" placeholder="筛选历史问题..." />
+          <div class="sb-filter-row">
+            <input id="sbSearchInput" class="sb-search-input" type="search" data-i18n-placeholder="sidebar.search" placeholder="关键词筛选..." />
+            <select id="sbTimeFilter" class="ctrl-select sb-time-select" data-i18n-title="filter.timeTitle" title="按时间过滤" aria-label="Time filter">
+              <option value="all" data-i18n="filter.all">全部</option>
+              <option value="today" data-i18n="filter.today">今天</option>
+              <option value="24h" data-i18n="filter.24h">近24h</option>
+              <option value="7d" data-i18n="filter.7d">近7天</option>
+              <option value="30d" data-i18n="filter.30d">近30天</option>
+              <option value="custom" data-i18n="filter.custom">自定义</option>
+            </select>
+          </div>
+          <div class="sb-date-range" id="sbDateRange">
+            <input id="sbDateFrom" class="sb-date-input" type="date" aria-label="Start date" />
+            <span class="sb-date-sep">~</span>
+            <input id="sbDateTo" class="sb-date-input" type="date" aria-label="End date" />
+          </div>
         </div>
         <div class="sb-list" id="sbList" role="listbox">
           <div class="sb-indicator" id="sbIndicator"></div>
@@ -2311,6 +2439,41 @@
     </div>
   </div>
 
+  <!-- 左侧历史栏右键菜单 -->
+  <div class="ctx-menu" id="sbContextMenu" role="menu">
+    <button id="ctxDeleteOne" class="ctx-item danger" type="button" role="menuitem" style="display:none;">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="3 6 5 6 21 6"></polyline>
+        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+        <path d="M10 11v6"></path><path d="M14 11v6"></path>
+      </svg>
+      <span data-i18n="ctx.deleteOne">删除该条历史</span>
+    </button>
+    <button id="ctxDeleteFiltered" class="ctx-item danger" type="button" role="menuitem" style="display:none;">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+      </svg>
+      <span id="ctxDeleteFilteredLabel">删除当前筛选</span>
+    </button>
+    <button id="ctxSyncRemote" class="ctx-item" type="button" role="menuitem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="23 4 23 10 17 10"></polyline>
+        <polyline points="1 20 1 14 7 14"></polyline>
+        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+      </svg>
+      <span data-i18n="sidebar.sync">同步电脑端历史</span>
+    </button>
+    <div class="ctx-sep"></div>
+    <button id="ctxClearAll" class="ctx-item danger" type="button" role="menuitem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="3 6 5 6 21 6"></polyline>
+        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+        <line x1="9" y1="3" x2="15" y2="3"></line>
+      </svg>
+      <span data-i18n="ctx.clearAll">清空历史指令</span>
+    </button>
+  </div>
+
   <!-- 历史信息查询弹窗 -->
   <div class="modal-mask" id="historyModal" role="dialog" aria-modal="true">
     <div class="modal modal-lg">
@@ -2321,6 +2484,13 @@
       <div class="modal-body">
         <div class="hist-toolbar">
           <input id="histKeyword" class="ctrl-input" type="text" data-i18n-placeholder="ph.searchHist" placeholder="关键词搜索..." />
+          <select id="histTimeFilter" class="ctrl-select" data-i18n-title="filter.timeTitle" title="按时间过滤">
+            <option value="all" data-i18n="filter.all">全部时间</option>
+            <option value="today" data-i18n="filter.today">今天</option>
+            <option value="24h" data-i18n="filter.24h">近24h</option>
+            <option value="7d" data-i18n="filter.7d">近7天</option>
+            <option value="30d" data-i18n="filter.30d">近30天</option>
+          </select>
           <select id="histScope" class="ctrl-select">
             <option value="local" data-i18n="hist.local">本地记录</option>
             <option value="local_files" data-i18n="hist.localFiles">仅含附件</option>
@@ -2434,9 +2604,22 @@
         "sidebar.dock": "切换为嵌入侧栏",
         "sidebar.float": "切换为悬浮抽屉",
         "sidebar.hide": "隐藏侧栏",
-        "sidebar.search": "筛选历史问题...",
+        "sidebar.search": "关键词筛选...",
         "sidebar.sync": "同步电脑端历史",
         "sidebar.empty": "暂无历史问答",
+        "sidebar.deleteItem": "删除该条历史",
+        "filter.timeTitle": "按时间过滤",
+        "filter.all": "全部时间",
+        "filter.today": "今天",
+        "filter.24h": "近24h",
+        "filter.7d": "近7天",
+        "filter.30d": "近30天",
+        "filter.custom": "自定义",
+        "ctx.deleteOne": "删除该条历史",
+        "ctx.deleteFiltered": "删除当前筛选 ({n} 条)",
+        "ctx.clearAll": "清空历史指令",
+        "confirm.deleteOne": "确定删除该条历史指令及关联报告？",
+        "confirm.deleteFiltered": "确定删除当前筛选出的 {n} 条历史指令及关联报告？",
         "pane.chat": "对话与过程日志",
         "pane.result": "结果直览",
         "resizer.tip": "拖拽调整宽度，双击复位",
@@ -2555,9 +2738,22 @@
         "sidebar.dock": "Dock Sidebar",
         "sidebar.float": "Float Sidebar",
         "sidebar.hide": "Hide Sidebar",
-        "sidebar.search": "Filter questions...",
+        "sidebar.search": "Keyword filter...",
         "sidebar.sync": "Sync PC History",
         "sidebar.empty": "No history yet",
+        "sidebar.deleteItem": "Delete this entry",
+        "filter.timeTitle": "Filter by time",
+        "filter.all": "All time",
+        "filter.today": "Today",
+        "filter.24h": "Last 24h",
+        "filter.7d": "Last 7d",
+        "filter.30d": "Last 30d",
+        "filter.custom": "Custom",
+        "ctx.deleteOne": "Delete Entry",
+        "ctx.deleteFiltered": "Delete Filtered ({n})",
+        "ctx.clearAll": "Clear All History",
+        "confirm.deleteOne": "Delete this command history entry and its cached report?",
+        "confirm.deleteFiltered": "Delete all {n} filtered history entries and their reports?",
         "pane.chat": "Chat & Process Logs",
         "pane.result": "Result Preview",
         "resizer.tip": "Drag to resize, double-click to reset",
@@ -2676,9 +2872,22 @@
         "sidebar.dock": "Закрепить панель",
         "sidebar.float": "Плавающая панель",
         "sidebar.hide": "Скрыть панель",
-        "sidebar.search": "Фильтр запросов...",
+        "sidebar.search": "Ключевое слово...",
         "sidebar.sync": "Синхр. с ПК",
         "sidebar.empty": "История пуста",
+        "sidebar.deleteItem": "Удалить запись",
+        "filter.timeTitle": "Фильтр по времени",
+        "filter.all": "Всё время",
+        "filter.today": "Сегодня",
+        "filter.24h": "24 ч",
+        "filter.7d": "7 дней",
+        "filter.30d": "30 дней",
+        "filter.custom": "Период",
+        "ctx.deleteOne": "Удалить запись",
+        "ctx.deleteFiltered": "Удалить отфильтрованные ({n})",
+        "ctx.clearAll": "Очистить всю историю",
+        "confirm.deleteOne": "Удалить эту команду и связанный отчёт?",
+        "confirm.deleteFiltered": "Удалить {n} отфильтрованных записей и связанные отчёты?",
         "pane.chat": "Чат и журнал",
         "pane.result": "Просмотр отчёта",
         "resizer.tip": "Перетащите для ширины, двойной клик — сброс",
@@ -3042,6 +3251,24 @@
         return new Promise((resolve) => {
           const tx = this.db.transaction("messages", "readwrite");
           tx.objectStore("messages").put(msg);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      },
+      async deleteMsg(id) {
+        if (!this.db || !id) return;
+        return new Promise((resolve) => {
+          const tx = this.db.transaction("messages", "readwrite");
+          tx.objectStore("messages").delete(id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      },
+      async deleteFile(fileId) {
+        if (!this.db || !fileId) return;
+        return new Promise((resolve) => {
+          const tx = this.db.transaction("files", "readwrite");
+          tx.objectStore("files").delete(fileId);
           tx.oncomplete = () => resolve();
           tx.onerror = () => resolve();
         });
@@ -4980,44 +5207,217 @@
       });
     }
 
-    /* ==================== 9. 历史查询弹窗 ==================== */
+    /* ==================== 9. 历史查询弹窗与定点删除/清空/时间过滤 ==================== */
+    function parseItemTsMs(tsMs, createdAtStr) {
+      if (Number.isFinite(tsMs) && tsMs > 0) return tsMs;
+      if (createdAtStr) {
+        const parsed = Date.parse(String(createdAtStr).replace(" ", "T"));
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      return 0;
+    }
+
+    function getTimeFilterBounds(mode, fromStr = "", toStr = "") {
+      const now = Date.now();
+      if (!mode || mode === "all") return { startMs: 0, endMs: Infinity };
+      if (mode === "today") {
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        return { startMs: d.getTime(), endMs: Infinity };
+      }
+      if (mode === "24h") return { startMs: now - 24 * 3600 * 1000, endMs: Infinity };
+      if (mode === "7d") return { startMs: now - 7 * 24 * 3600 * 1000, endMs: Infinity };
+      if (mode === "30d") return { startMs: now - 30 * 24 * 3600 * 1000, endMs: Infinity };
+      if (mode === "custom") {
+        let startMs = 0;
+        let endMs = Infinity;
+        if (fromStr) {
+          const s = Date.parse(`${fromStr}T00:00:00`);
+          if (Number.isFinite(s)) startMs = s;
+        }
+        if (toStr) {
+          const e = Date.parse(`${toStr}T23:59:59.999`);
+          if (Number.isFinite(e)) endMs = e;
+        }
+        return { startMs, endMs };
+      }
+      return { startMs: 0, endMs: Infinity };
+    }
+
+    function matchTimeBounds(tsMs, bounds) {
+      if (!bounds || (bounds.startMs === 0 && bounds.endMs === Infinity)) return true;
+      if (!tsMs) return false;
+      return tsMs >= bounds.startMs && tsMs <= bounds.endMs;
+    }
+
+    async function deleteHistoryItems(itemsList) {
+      const targets = (Array.isArray(itemsList) ? itemsList : [itemsList]).filter(Boolean);
+      if (targets.length === 0) return;
+
+      const msgIdsToDelete = new Set();
+      const fileIdsToDelete = new Set();
+      const reqIdsToDelete = new Set();
+      const keysToDelete = new Set();
+      const remoteRefsToDelete = new Set();
+
+      for (const item of targets) {
+        if (item.key) keysToDelete.add(item.key);
+        const reqId = (item.msg && item.msg.reqId) || (item.remote && item.remote.req_id) || "";
+        const fileId = (item.file && item.file.file_id) || (item.msg && item.msg.file && item.msg.file.file_id) || "";
+        if (reqId) reqIdsToDelete.add(reqId);
+        if (fileId) fileIdsToDelete.add(fileId);
+        if (item.remote) remoteRefsToDelete.add(item.remote);
+
+        // 找到右侧日志区对应的 pc 消息（按 id 或 reqId）及其配对的 user 提问气泡
+        let pcIdx = -1;
+        if (item.msg) {
+          pcIdx = state.messages.findIndex((m) => m.id === item.msg.id);
+        } else if (reqId) {
+          pcIdx = state.messages.findIndex((m) => m.role === "pc" && m.reqId === reqId);
+        }
+        if (pcIdx >= 0) {
+          const pcMsg = state.messages[pcIdx];
+          msgIdsToDelete.add(pcMsg.id);
+          if (pcMsg.file && pcMsg.file.file_id) fileIdsToDelete.add(pcMsg.file.file_id);
+          if (pcIdx > 0 && state.messages[pcIdx - 1].role === "user") {
+            const prevUser = state.messages[pcIdx - 1];
+            const prevTxt = (prevUser.text || "").trim();
+            const pcPrompt = (pcMsg.promptText || "").trim();
+            if (!pcPrompt || prevTxt === pcPrompt || Math.abs((pcMsg.createdAt || 0) - (prevUser.createdAt || 0)) < 15000) {
+              msgIdsToDelete.add(prevUser.id);
+            }
+          }
+        }
+      }
+
+      if (msgIdsToDelete.size > 0) {
+        state.messages = state.messages.filter((m) => !msgIdsToDelete.has(m.id));
+        for (const id of msgIdsToDelete) {
+          await localDb.deleteMsg(id);
+        }
+      }
+
+      for (const fid of fileIdsToDelete) {
+        await localDb.deleteFile(fid);
+      }
+
+      if (reqIdsToDelete.size > 0 || remoteRefsToDelete.size > 0) {
+        state.remoteHistory = (state.remoteHistory || []).filter(
+          (r) => !reqIdsToDelete.has(r.req_id) && !remoteRefsToDelete.has(r)
+        );
+        if (state.client && state.brokerState === "connected") {
+          for (const rid of reqIdsToDelete) {
+            sendSignedAction("history_delete", { req_id: rid }).catch(() => {});
+          }
+        }
+      }
+
+      // 若右侧结果直览页当前正显示被删条目（按 reqId 或 file_id 双重匹配），立即同步清除并回退
+      const cur = state.currentResult;
+      const curFileId = (cur && ((cur.fileMeta && cur.fileMeta.file_id) || (cur.fileRecord && cur.fileRecord.file_id))) || "";
+      const curDeleted = Boolean(
+        cur && (
+          (cur.reqId && (keysToDelete.has(cur.reqId) || reqIdsToDelete.has(cur.reqId))) ||
+          (curFileId && fileIdsToDelete.has(curFileId)) ||
+          state.messages.every((m) => m.role !== "pc")
+        )
+      );
+      if (keysToDelete.has(state.activeSidebarKey)) {
+        state.activeSidebarKey = "";
+      }
+      if (curDeleted) {
+        const fallbackDone = state.messages.slice().reverse().find((m) => m.role === "pc" && m.status === "done");
+        if (fallbackDone) {
+          await loadResultForMessage(fallbackDone, false);
+        } else {
+          state.currentResult = null;
+          await renderResultPane(null);
+        }
+      }
+
+      renderChatFeed(false);
+      updateTabBadges();
+      renderHistorySidebar(true);
+      if (document.getElementById("historyModal").classList.contains("open")) {
+        renderHistoryTable();
+      }
+    }
+
+    async function deleteHistoryItem(item) {
+      await deleteHistoryItems([item]);
+    }
+
+    function confirmDeleteHistoryItem(item) {
+      if (!item) return;
+      const brief = (item.prompt || "—").slice(0, 42);
+      openConfirm(`${t("confirm.deleteOne")}\n「${brief}」`, () => {
+        deleteHistoryItem(item);
+      });
+    }
+
+    async function clearAllHistory(syncRemote = true) {
+      await localDb.clearAll();
+      state.messages = [];
+      state.remoteHistory = [];
+      state.currentResult = null;
+      state.activeSidebarKey = "";
+      if (syncRemote && state.client && state.brokerState === "connected") {
+        sendSignedAction("history_clear", {}).catch(() => {});
+      }
+      renderChatFeed(false);
+      await renderResultPane(null);
+      updateTabBadges();
+      renderHistorySidebar(true);
+      if (document.getElementById("historyModal").classList.contains("open")) {
+        renderHistoryTable();
+      }
+    }
+
     async function renderHistoryTable() {
       const kw = document.getElementById("histKeyword").value.trim().toLowerCase();
       const scope = document.getElementById("histScope").value;
+      const timeMode = document.getElementById("histTimeFilter")?.value || "all";
+      const bounds = getTimeFilterBounds(timeMode);
       const tbody = document.getElementById("histTbody");
       tbody.innerHTML = "";
 
       let rows = [];
       if (scope === "remote") {
         rows = state.remoteHistory
+          .filter((r) => matchTimeBounds(parseItemTsMs(Number(r.created_ts || 0) * 1000, r.created_at), bounds))
           .filter((r) => !kw || JSON.stringify(r).toLowerCase().includes(kw))
           .map((r) => {
             const ps = splitPromptSteers(r.user_text || "—", null);
             return {
+              key: r.req_id || "",
               time: r.created_at || "—",
               prompt: ps.main,
               steers: ps.steers,
               reply: r.reply_text || "—",
               file: r.file_id ? { file_id: r.file_id, filename: r.filename, format: (r.filename || "").split(".").pop() } : null,
-              msg: null
+              msg: null,
+              remote: r
             };
           });
       } else {
         rows = state.messages
           .filter((m) => m.role === "pc")
           .filter((m) => scope !== "local_files" || Boolean(m.file))
+          .filter((m) => matchTimeBounds(parseItemTsMs(m.createdAt, ""), bounds))
           .filter((m) => !kw || `${m.promptText || ""} ${normalizeSteerEntries(m.steers).map((s) => s.text).join(" ")} ${m.text || ""} ${(m.file && m.file.filename) || ""}`.toLowerCase().includes(kw))
           .slice()
           .reverse()
           .map((m) => {
             const ps = splitPromptSteers(m.promptText || "—", m.steers);
             return {
+              key: m.reqId || m.id,
               time: formatDateTime(m.createdAt),
               prompt: ps.main,
               steers: ps.steers,
               reply: m.text || "—",
               file: m.file || null,
-              msg: m
+              msg: m,
+              remote: null
             };
           });
       }
@@ -5080,6 +5480,14 @@
         } else {
           cell.textContent = "—";
         }
+        const bDel = document.createElement("button");
+        bDel.type = "button";
+        bDel.className = "btn btn-sm btn-danger";
+        bDel.style.marginLeft = "4px";
+        bDel.title = t("sidebar.deleteItem");
+        bDel.textContent = "×";
+        bDel.addEventListener("click", () => confirmDeleteHistoryItem(item));
+        cell.appendChild(bDel);
         tbody.appendChild(tr);
       }
     }
@@ -5179,8 +5587,12 @@
 
     function collectSidebarItems() {
       const kw = (document.getElementById("sbSearchInput")?.value || "").trim().toLowerCase();
+      const timeMode = document.getElementById("sbTimeFilter")?.value || "all";
+      const fromStr = document.getElementById("sbDateFrom")?.value || "";
+      const toStr = document.getElementById("sbDateTo")?.value || "";
+      const bounds = getTimeFilterBounds(timeMode, fromStr, toStr);
       const seenReq = new Set();
-      const items = [];
+      const allItems = [];
 
       // 1) 本地历史问答（按时间倒序）
       state.messages
@@ -5194,8 +5606,9 @@
           const brief = stripMdBrief(m.text || "");
           const fmt = ((m.file && m.file.format) || (m.file && m.file.filename && m.file.filename.split(".").pop()) || m.outputFormat || "txt").toLowerCase();
           const hasEmbedded = Boolean(extractEmbeddedHtml(m.text || ""));
-          items.push({
+          allItems.push({
             key,
+            tsMs: parseItemTsMs(m.createdAt, ""),
             prompt: ps.main,
             steers: ps.steers,
             brief: brief || (m.status === "working" ? t("prog.working") : "—"),
@@ -5215,8 +5628,9 @@
         const ps = splitPromptSteers(r.user_text || "—", null);
         const brief = stripMdBrief(r.reply_text || "");
         const fmt = (r.filename ? r.filename.split(".").pop() : (r.output_format || "txt")).toLowerCase();
-        items.push({
+        allItems.push({
           key: key || `rem_${r.created_ts || Math.random()}`,
+          tsMs: parseItemTsMs(Number(r.created_ts || 0) * 1000, r.created_at),
           prompt: ps.main,
           steers: ps.steers,
           brief: brief || "—",
@@ -5229,8 +5643,12 @@
         });
       });
 
-      if (!kw) return items;
-      return items.filter((it) => `${it.prompt} ${(it.steers || []).join(" ")} ${it.brief} ${(it.file && it.file.filename) || ""}`.toLowerCase().includes(kw));
+      const filtered = allItems.filter((it) => {
+        if (!matchTimeBounds(it.tsMs, bounds)) return false;
+        if (!kw) return true;
+        return `${it.prompt} ${(it.steers || []).join(" ")} ${it.brief} ${(it.file && it.file.filename) || ""}`.toLowerCase().includes(kw);
+      });
+      return { items: filtered, total: allItems.length };
     }
 
     async function openSidebarItem(item) {
@@ -5269,13 +5687,49 @@
       }
     }
 
+    let ctxTargetItem = null;
+
+    function closeSidebarContextMenu() {
+      const menu = document.getElementById("sbContextMenu");
+      if (menu) menu.classList.remove("open");
+      ctxTargetItem = null;
+    }
+
+    function openSidebarContextMenu(e, item = null) {
+      e.preventDefault();
+      e.stopPropagation();
+      const menu = document.getElementById("sbContextMenu");
+      const btnOne = document.getElementById("ctxDeleteOne");
+      const btnFiltered = document.getElementById("ctxDeleteFiltered");
+      const lblFiltered = document.getElementById("ctxDeleteFilteredLabel");
+      if (!menu) return;
+      ctxTargetItem = item;
+      if (btnOne) btnOne.style.display = item ? "flex" : "none";
+      if (btnFiltered) {
+        const { items, total } = collectSidebarItems();
+        const isFilteredSubset = items.length > 0 && items.length < total;
+        btnFiltered.style.display = isFilteredSubset ? "flex" : "none";
+        if (isFilteredSubset && lblFiltered) {
+          lblFiltered.textContent = t("ctx.deleteFiltered").replace("{n}", String(items.length));
+        }
+      }
+
+      menu.classList.add("open");
+      const mw = menu.offsetWidth || 168;
+      const mh = menu.offsetHeight || 96;
+      const x = Math.min(e.clientX, window.innerWidth - mw - 8);
+      const y = Math.min(e.clientY, window.innerHeight - mh - 8);
+      menu.style.left = `${Math.max(8, x)}px`;
+      menu.style.top = `${Math.max(8, y)}px`;
+    }
+
     function renderHistorySidebar(instantIndicator = false) {
       const listEl = document.getElementById("sbList");
       const countEl = document.getElementById("sbCount");
       if (!listEl) return;
 
-      const items = collectSidebarItems();
-      if (countEl) countEl.textContent = String(items.length);
+      const { items, total } = collectSidebarItems();
+      if (countEl) countEl.textContent = items.length === total ? String(total) : `${items.length}/${total}`;
 
       let indEl = document.getElementById("sbIndicator");
       listEl.innerHTML = "";
@@ -5296,12 +5750,12 @@
       }
 
       items.forEach((item) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "sb-item" + (state.activeSidebarKey === item.key ? " is-selected" : "");
-        btn.setAttribute("role", "option");
-        btn.setAttribute("aria-selected", String(state.activeSidebarKey === item.key));
-        btn.title = (item.steers && item.steers.length)
+        const card = document.createElement("div");
+        card.className = "sb-item" + (state.activeSidebarKey === item.key ? " is-selected" : "");
+        card.setAttribute("role", "option");
+        card.setAttribute("tabindex", "0");
+        card.setAttribute("aria-selected", String(state.activeSidebarKey === item.key));
+        card.title = (item.steers && item.steers.length)
           ? `${item.prompt}\n${item.steers.map((s) => `↳ ${s}`).join("\n")}`
           : item.prompt;
 
@@ -5331,26 +5785,54 @@
           ? `<span class="fmt-tag">+${item.steers.length}</span>`
           : "";
 
-        btn.innerHTML =
-          `<div class="sb-item-q">${escapeHtml(item.prompt)}</div>` +
+        card.innerHTML =
+          `<div class="sb-item-head">` +
+            `<div class="sb-item-q">${escapeHtml(item.prompt)}</div>` +
+            `<button class="sb-item-del" type="button" title="${escapeHtml(t("sidebar.deleteItem"))}" aria-label="${escapeHtml(t("sidebar.deleteItem"))}">` +
+              `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+                `<polyline points="3 6 5 6 21 6"></polyline>` +
+                `<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>` +
+                `<path d="M10 11v6"></path><path d="M14 11v6"></path>` +
+              `</svg>` +
+            `</button>` +
+          `</div>` +
           steersHtml +
           `<div class="sb-item-ans">${escapeHtml(item.brief)}</div>` +
           `<div class="sb-item-meta"><span>${escapeHtml(item.timeLabel)}</span><span class="row-gap">${sbSteerPill}<span class="${badgeCls}">${escapeHtml(badgeTxt)}</span></span></div>`;
 
-        btn.addEventListener("click", () => openSidebarItem(item));
-        listEl.appendChild(btn);
+        const delBtn = card.querySelector(".sb-item-del");
+        if (delBtn) {
+          delBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            confirmDeleteHistoryItem(item);
+          });
+        }
+        card.addEventListener("click", () => openSidebarItem(item));
+        card.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            openSidebarItem(item);
+          }
+        });
+        card.addEventListener("contextmenu", (ev) => openSidebarContextMenu(ev, item));
+        listEl.appendChild(card);
       });
 
       requestAnimationFrame(() => syncSidebarIndicator(instantIndicator));
     }
 
     function initHistorySidebar() {
+      const sidebar = document.getElementById("histSidebar");
       const btnToggle = document.getElementById("btnToggleSidebar");
       const btnMode = document.getElementById("btnSidebarMode");
       const btnClose = document.getElementById("btnSidebarClose");
       const btnSync = document.getElementById("btnSidebarSync");
       const backdrop = document.getElementById("sidebarBackdrop");
       const searchInput = document.getElementById("sbSearchInput");
+      const timeFilter = document.getElementById("sbTimeFilter");
+      const dateRange = document.getElementById("sbDateRange");
+      const dateFrom = document.getElementById("sbDateFrom");
+      const dateTo = document.getElementById("sbDateTo");
       const resizer = document.getElementById("sidebarResizer");
       const listEl = document.getElementById("sbList");
 
@@ -5360,10 +5842,62 @@
       if (backdrop) backdrop.addEventListener("click", () => setSidebarOpen(false));
       if (btnSync) btnSync.addEventListener("click", requestRemoteHistory);
       if (searchInput) searchInput.addEventListener("input", () => renderHistorySidebar(true));
+      if (timeFilter) {
+        timeFilter.addEventListener("change", () => {
+          if (dateRange) dateRange.classList.toggle("open", timeFilter.value === "custom");
+          renderHistorySidebar(true);
+        });
+      }
+      if (dateFrom) dateFrom.addEventListener("change", () => renderHistorySidebar(true));
+      if (dateTo) dateTo.addEventListener("change", () => renderHistorySidebar(true));
+
+      // 右键菜单：空白区右击支持清空与同步，条目上右击额外支持单条删除
+      if (sidebar) {
+        sidebar.addEventListener("contextmenu", (ev) => openSidebarContextMenu(ev, null));
+      }
+      const ctxDelOne = document.getElementById("ctxDeleteOne");
+      const ctxDelFiltered = document.getElementById("ctxDeleteFiltered");
+      const ctxSync = document.getElementById("ctxSyncRemote");
+      const ctxClear = document.getElementById("ctxClearAll");
+      if (ctxDelOne) {
+        ctxDelOne.addEventListener("click", () => {
+          const target = ctxTargetItem;
+          closeSidebarContextMenu();
+          if (target) confirmDeleteHistoryItem(target);
+        });
+      }
+      if (ctxDelFiltered) {
+        ctxDelFiltered.addEventListener("click", () => {
+          closeSidebarContextMenu();
+          const { items } = collectSidebarItems();
+          if (items.length === 0) return;
+          openConfirm(
+            t("confirm.deleteFiltered").replace("{n}", String(items.length)),
+            () => deleteHistoryItems(items)
+          );
+        });
+      }
+      if (ctxSync) {
+        ctxSync.addEventListener("click", () => {
+          closeSidebarContextMenu();
+          requestRemoteHistory();
+        });
+      }
+      if (ctxClear) {
+        ctxClear.addEventListener("click", () => {
+          closeSidebarContextMenu();
+          openConfirm(t("confirm.clearHist"), () => clearAllHistory(true));
+        });
+      }
+      document.addEventListener("click", closeSidebarContextMenu);
+      window.addEventListener("blur", closeSidebarContextMenu);
 
       document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && sidebarState.open && isSidebarFloatingEffective()) {
-          setSidebarOpen(false);
+        if (e.key === "Escape") {
+          closeSidebarContextMenu();
+          if (sidebarState.open && isSidebarFloatingEffective()) {
+            setSidebarOpen(false);
+          }
         }
       });
 
@@ -5723,18 +6257,11 @@
       document.getElementById("historyModal").classList.remove("open");
     });
     document.getElementById("histKeyword").addEventListener("input", renderHistoryTable);
+    document.getElementById("histTimeFilter").addEventListener("change", renderHistoryTable);
     document.getElementById("histScope").addEventListener("change", renderHistoryTable);
     document.getElementById("btnSyncRemote").addEventListener("click", requestRemoteHistory);
     document.getElementById("btnClearHistory").addEventListener("click", () => {
-      openConfirm(t("confirm.clearHist"), async () => {
-        await localDb.clearAll();
-        state.messages = [];
-        state.currentResult = null;
-        renderChatFeed(false);
-        await renderResultPane(null);
-        updateTabBadges();
-        renderHistoryTable();
-      });
+      openConfirm(t("confirm.clearHist"), () => clearAllHistory(true));
     });
 
     document.getElementById("btnConfirmCancel").addEventListener("click", () => {

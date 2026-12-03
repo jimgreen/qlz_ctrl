@@ -1132,6 +1132,58 @@ class TestRemoteControlProto(unittest.TestCase):
             self.assertIn("补充同比曲线并做成深色图表", ag_prompts[1])
             self.assertEqual(ag_holder["res"][0], "修正后的最终可视化结果")
 
+    def test_history_store_delete_clear_and_time_filter_isolated(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            store = TaskHistoryStore(tmp_path / "hist.db")
+            f1 = tmp_path / "r1.html"
+            f2 = tmp_path / "r2.html"
+            f3 = tmp_path / "r3.html"
+            for f in (f1, f2, f3):
+                f.write_text("<html>ok</html>", encoding="utf-8")
+
+            store.save_task(
+                req_id="req-a1", client_id="cli_a", user_text="光伏出力预测",
+                output_format="html", status="ok", reply_text="50 kW", progress_logs=[],
+                file_meta={"file_id": "fid1", "filename": "r1.html", "path": str(f1), "mime": "text/html", "size": 15, "sha256": "aaa"},
+            )
+            store.save_task(
+                req_id="req-a2", client_id="cli_a", user_text="风电实时负荷",
+                output_format="html", status="ok", reply_text="46 kW", progress_logs=[],
+                file_meta={"file_id": "fid2", "filename": "r2.html", "path": str(f2), "mime": "text/html", "size": 15, "sha256": "bbb"},
+            )
+            store.save_task(
+                req_id="req-b1", client_id="cli_b", user_text="柴发巡检",
+                output_format="html", status="ok", reply_text="93 kW", progress_logs=[],
+                file_meta={"file_id": "fid3", "filename": "r3.html", "path": str(f3), "mime": "text/html", "size": 15, "sha256": "ccc"},
+            )
+
+            # 1) 跨客户端越权删除被拒
+            self.assertFalse(store.delete_task("req-b1", client_id="cli_a"))
+            self.assertTrue(f3.exists())
+
+            # 2) 本客户端定点删除成功并清理关联报告文件
+            self.assertTrue(store.delete_task("req-a1", client_id="cli_a"))
+            self.assertFalse(f1.exists())
+            self.assertEqual([r["req_id"] for r in store.list_tasks(client_id="cli_a")], ["req-a2"])
+
+            # 3) 按时间范围 + 关键字组合过滤
+            now_ts = int(time.time())
+            hits_in = store.list_tasks(keyword="风电", client_id="cli_a", start_ts=now_ts - 60, end_ts=now_ts + 60)
+            self.assertEqual(len(hits_in), 1)
+            hits_out = store.list_tasks(keyword="风电", client_id="cli_a", start_ts=now_ts + 3600)
+            self.assertEqual(len(hits_out), 0)
+
+            # 4) 按客户端清空不影响其他客户端
+            cleared = store.clear_tasks(client_id="cli_a")
+            self.assertEqual(cleared, 1)
+            self.assertFalse(f2.exists())
+            self.assertEqual(store.list_tasks(client_id="cli_a"), [])
+            self.assertEqual([r["req_id"] for r in store.list_tasks(client_id="cli_b")], ["req-b1"])
+            self.assertTrue(f3.exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

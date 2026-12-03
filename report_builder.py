@@ -870,6 +870,8 @@ class TaskHistoryStore:
         keyword: str = "",
         limit: int = 30,
         client_id: Optional[str] = None,
+        start_ts: Optional[int] = None,
+        end_ts: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         safe_limit = max(1, min(int(limit), 2048))
         kw = (keyword or "").strip()
@@ -882,6 +884,12 @@ class TaskHistoryStore:
             like = f"%{kw}%"
             conds.append("(user_text LIKE ? OR reply_text LIKE ? OR filename LIKE ?)")
             args.extend([like, like, like])
+        if start_ts is not None and int(start_ts) > 0:
+            conds.append("created_ts >= ?")
+            args.append(int(start_ts))
+        if end_ts is not None and int(end_ts) > 0:
+            conds.append("created_ts <= ?")
+            args.append(int(end_ts))
         where_sql = ("WHERE " + " AND ".join(conds)) if conds else ""
         args.append(safe_limit)
 
@@ -935,3 +943,61 @@ class TaskHistoryStore:
                     (file_id,),
                 ).fetchone()
         return dict(row) if row else None
+
+    def delete_task(self, req_id: str, client_id: Optional[str] = None) -> bool:
+        """按 client_id 隔离定点删除单条历史任务，并顺带清理其生成的报告文件。"""
+        rid = (req_id or "").strip()
+        if not rid:
+            return False
+        file_path_str: Optional[str] = None
+        deleted = False
+        with self._lock, self._connect() as conn:
+            if client_id is not None:
+                row = conn.execute(
+                    "SELECT file_path FROM tasks WHERE req_id = ? AND client_id = ?",
+                    (rid, client_id),
+                ).fetchone()
+                if row is not None:
+                    file_path_str = row["file_path"]
+                    cur = conn.execute(
+                        "DELETE FROM tasks WHERE req_id = ? AND client_id = ?",
+                        (rid, client_id),
+                    )
+                    deleted = cur.rowcount > 0
+            else:
+                row = conn.execute("SELECT file_path FROM tasks WHERE req_id = ?", (rid,)).fetchone()
+                if row is not None:
+                    file_path_str = row["file_path"]
+                    cur = conn.execute("DELETE FROM tasks WHERE req_id = ?", (rid,))
+                    deleted = cur.rowcount > 0
+        if deleted and file_path_str:
+            try:
+                Path(file_path_str).unlink(missing_ok=True)
+            except Exception:
+                pass
+        return deleted
+
+    def clear_tasks(self, client_id: Optional[str] = None) -> int:
+        """按 client_id 隔离清空历史任务及对应报告文件，返回删除条数。"""
+        file_paths: List[str] = []
+        count = 0
+        with self._lock, self._connect() as conn:
+            if client_id is not None:
+                rows = conn.execute(
+                    "SELECT file_path FROM tasks WHERE client_id = ?",
+                    (client_id,),
+                ).fetchall()
+                file_paths = [r["file_path"] for r in rows if r["file_path"]]
+                cur = conn.execute("DELETE FROM tasks WHERE client_id = ?", (client_id,))
+                count = cur.rowcount
+            else:
+                rows = conn.execute("SELECT file_path FROM tasks").fetchall()
+                file_paths = [r["file_path"] for r in rows if r["file_path"]]
+                cur = conn.execute("DELETE FROM tasks")
+                count = cur.rowcount
+        for fp in file_paths:
+            try:
+                Path(fp).unlink(missing_ok=True)
+            except Exception:
+                pass
+        return max(0, int(count))

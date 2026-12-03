@@ -1001,8 +1001,22 @@ class RemoteControlAgent:
                     keyword=str(params.get("keyword", "")),
                     limit=int(params.get("limit", 30)),
                     client_id=session.client_id,
+                    start_ts=int(params["start_ts"]) if params.get("start_ts") else None,
+                    end_ts=int(params["end_ts"]) if params.get("end_ts") else None,
                 )
                 self._publish_resp(session, req_id, 0, "ok", {"items": items, "count": len(items)})
+                return
+            if action == "history_delete":
+                target_rid = str(params.get("req_id", "")).strip()
+                deleted = self.history.delete_task(target_rid, client_id=session.client_id)
+                LOGGER.info("定点删除历史 client=%s req_id=%s deleted=%s", session.client_id, target_rid, deleted)
+                self._publish_resp(session, req_id, 0, "ok", {"req_id": target_rid, "deleted": deleted})
+                return
+            if action == "history_clear":
+                cleared_count = self.history.clear_tasks(client_id=session.client_id)
+                session.mcp_bridge.clear_history()
+                LOGGER.info("清空客户端历史 client=%s count=%d", session.client_id, cleared_count)
+                self._publish_resp(session, req_id, 0, "ok", {"cleared": cleared_count})
                 return
             if action == "history_fetch_file":
                 self._handle_fetch_history_file(session, req_id, params, cancel_event=cancel_event)
@@ -1010,7 +1024,10 @@ class RemoteControlAgent:
 
             handler = ACTION_HANDLERS.get(action)
             if handler is None:
-                available = sorted(list(ACTION_HANDLERS.keys()) + ["chat", "cancel", "steer", "history_list", "history_fetch_file"])
+                available = sorted(
+                    list(ACTION_HANDLERS.keys())
+                    + ["chat", "cancel", "steer", "history_list", "history_delete", "history_clear", "history_fetch_file"]
+                )
                 self._publish_resp(session, req_id, 404, f"unknown action: {action}", {"available": available})
                 return
 
