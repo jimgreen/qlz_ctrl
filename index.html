@@ -4021,7 +4021,8 @@
         resp: `${p}/${d}/resp/${c}`,
         progress: `${p}/${d}/progress/${c}`,
         file: `${p}/${d}/file/${c}`,
-        presence: `${p}/${d}/presence/${c}`
+        presence: `${p}/${d}/presence/${c}`,
+        screenSync: `${p}/${d}/screen_sync/${c}`
       };
     }
 
@@ -4133,6 +4134,19 @@
       tools.style.display = show ? "flex" : "none";
     }
 
+    function publishScreenSync(tab, extra = {}) {
+      if (!state.client || state.brokerState !== "connected") return;
+      try {
+        const payload = {
+          tab: tab === "result" ? "result" : "log",
+          req_id: extra.reqId || (state.currentResult && state.currentResult.reqId) || "",
+          file_id: extra.fileId || (state.currentResult && state.currentResult.fileMeta && state.currentResult.fileMeta.file_id) || "",
+          ts: Date.now()
+        };
+        state.client.publish(topics().screenSync, JSON.stringify(payload), { qos: 0, retain: false });
+      } catch {}
+    }
+
     function switchTab(tab) {
       state.activeTab = tab === "result" ? "result" : "log";
       const isLog = state.activeTab === "log";
@@ -4149,6 +4163,7 @@
       if (isLog) {
         scrollFeedBottom();
       }
+      publishScreenSync(state.activeTab);
     }
 
     function updateTabBadges() {
@@ -4218,6 +4233,11 @@
       renderHistorySidebar(false);
       if (autoSwitch) {
         switchTab("result");
+      } else if (state.activeTab === "result") {
+        publishScreenSync("result", {
+          reqId: state.currentResult.reqId,
+          fileId: state.currentResult.fileMeta?.file_id || ""
+        });
       }
     }
 

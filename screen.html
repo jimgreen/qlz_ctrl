@@ -529,11 +529,15 @@
     .msg-row.user .bubble { background: var(--bubble-user); border: 1px solid var(--bubble-user-border); border-top-right-radius: 3px; white-space: pre-wrap; color: var(--bubble-user-fg); }
     .msg-row.pc .bubble { background: var(--bubble-pc); border: var(--border-strong); border-top-left-radius: 3px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
-    .progress-box { background: var(--bg-canvas); border: var(--border); border-radius: 7px; padding: 6px 9px; font-size: 12px; }
+    .progress-box { background: var(--bg-canvas); border: var(--border); border-radius: 7px; padding: 6px 9px; font-size: 12px; transition: border-color 180ms ease; }
+    .progress-box.is-working { border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 0 0 1px var(--accent-soft); }
     .progress-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; user-select: none; }
     .progress-title { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .spinner { width: 12px; height: 12px; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; flex-shrink: 0; }
     @keyframes spin { to { transform: rotate(360deg); } }
+    .step-dots { display: inline-grid; grid-template-columns: repeat(2, 4px); gap: 2px; width: 10px; height: 10px; animation: stepPulse 1.1s ease-in-out infinite; }
+    .step-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; display: block; }
+    @keyframes stepPulse { 0%, 100% { opacity: 0.45; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.08); } }
     .progress-bar-track { height: 3px; background: var(--bg-subtle); border-radius: 2px; margin-top: 5px; overflow: hidden; }
     .progress-bar-fill { height: 100%; background: var(--accent); transition: width 180ms ease-out; }
     .progress-list { margin-top: 6px; padding-top: 5px; border-top: var(--border); max-height: 180px; overflow-y: auto; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary); }
@@ -1668,6 +1672,7 @@
         resp: `${p}/${d}/resp/${c}`,
         progress: `${p}/${d}/progress/${c}`,
         file: `${p}/${d}/file/${c}`,
+        screenSync: `${p}/${d}/screen_sync/${c}`,
         screenReq: `${p}/${d}/screen_req/${c}/${s}`,
         screenResp: `${p}/${d}/screen_resp/${c}/${s}`,
         screenFile: `${p}/${d}/screen_file/${c}/${s}`
@@ -1748,19 +1753,38 @@
       if (meta) meta.setAttribute("content", THEME_META_COLORS[next]);
     }
 
-    function setViewMode(mode) {
+    function setViewMode(mode, persist = true) {
       const valid = ["split", "result", "log"].includes(mode) ? mode : "split";
       state.viewMode = valid;
-      localStorage.setItem(STORAGE_KEY_VIEW, valid);
+      if (persist) localStorage.setItem(STORAGE_KEY_VIEW, valid);
       const stage = document.getElementById("mainStage");
       if (stage) {
         stage.classList.remove("mode-split", "mode-result", "mode-log");
-        const eff = (valid === "split" && window.innerWidth <= 900) ? "result" : valid;
+        const eff = (valid === "split" && window.innerWidth <= 900) ? (state.mobileActivePane || "result") : valid;
         stage.classList.add(`mode-${eff}`);
       }
       document.querySelectorAll(".view-btn[data-view]").forEach((b) => {
         b.classList.toggle("active", b.getAttribute("data-view") === valid);
       });
+      if (valid === "log" || valid === "split") scrollFeedBottom();
+    }
+
+    // 跟随 index.html 与任务生命周期自动切换视图（宽屏分屏下始终双栏同屏联动，单屏/窄屏下自动在日志与结果间切换）
+    function syncViewFromMobile(targetTab) {
+      if (!state.followLive) return;
+      const tab = targetTab === "log" ? "log" : "result";
+      const isNarrow = window.innerWidth <= 900;
+      if (state.viewMode === "split" && !isNarrow) {
+        if (tab === "log") scrollFeedBottom();
+        return;
+      }
+      if (isNarrow && state.viewMode === "split") {
+        state.mobileActivePane = tab;
+        setViewMode("split", false);
+      } else {
+        setViewMode(tab, false);
+      }
+      if (tab === "log") scrollFeedBottom();
     }
 
     function applyI18n() {
@@ -2142,6 +2166,16 @@
       updateScrollBottomBtn();
     }
 
+    function stepIconSvg(kind) {
+      if (kind === "done") {
+        return `<span class="step-ico done"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="8.5 12.5 11 15 15.8 9.5"></polyline></svg></span>`;
+      }
+      if (kind === "active") {
+        return `<span class="step-ico active"><span class="step-dots"><i></i><i></i><i></i><i></i></span></span>`;
+      }
+      return `<span class="step-ico err"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg></span>`;
+    }
+
     function buildMessageRow(m) {
       const row = document.createElement("div");
       row.className = `msg-row ${m.role}`;
@@ -2170,7 +2204,7 @@
         const steers = splitPromptSteers("", m.steers).steers;
         if (m.status === "working" || (m.logs && m.logs.length > 0) || steers.length > 0) {
           const pBox = document.createElement("div");
-          pBox.className = "progress-box" + (m.collapsed ? " collapsed" : "");
+          pBox.className = "progress-box" + (m.status === "working" ? " is-working" : "") + (m.collapsed ? " collapsed" : "");
           const head = document.createElement("div");
           head.className = "progress-head";
           const statusTxt = m.status === "working" ? `${t("prog.working")} · ${m.percent || 5}%`
@@ -2197,14 +2231,22 @@
           list.className = "progress-list";
           const card = document.createElement("div");
           card.className = "step-card";
-          (m.logs || []).map(parseProgressLine).forEach((step, idx, arr) => {
-            const isLast = idx === arr.length - 1;
-            const st = isLast && m.status === "working" ? "active" : (isLast && (m.status === "error" || m.status === "cancelled") ? "err" : "done");
-            const el = document.createElement("div");
-            el.className = `step-row ${st}`;
-            el.innerHTML = `<span class="step-row-left"><span class="step-ico ${st}">•</span><span class="step-label" title="${escapeHtml(step.text)}">${escapeHtml(step.text)}</span></span>${step.time ? `<span class="step-time">${escapeHtml(step.time)}</span>` : ""}`;
-            card.appendChild(el);
-          });
+          const parsedLogs = (m.logs || []).map(parseProgressLine);
+          if (parsedLogs.length === 0 && m.status === "working") {
+            const wRow = document.createElement("div");
+            wRow.className = "step-row active";
+            wRow.innerHTML = `<span class="step-row-left">${stepIconSvg("active")}<span class="step-label">${escapeHtml(t("prog.working"))}</span></span>`;
+            card.appendChild(wRow);
+          } else {
+            parsedLogs.forEach((step, idx, arr) => {
+              const isLast = idx === arr.length - 1;
+              const st = isLast && m.status === "working" ? "active" : (isLast && (m.status === "error" || m.status === "cancelled") ? "err" : "done");
+              const el = document.createElement("div");
+              el.className = `step-row ${st}`;
+              el.innerHTML = `<span class="step-row-left">${stepIconSvg(st)}<span class="step-label" title="${escapeHtml(step.text)}">${escapeHtml(step.text)}</span></span>${step.time ? `<span class="step-time">${escapeHtml(step.time)}</span>` : ""}`;
+              card.appendChild(el);
+            });
+          }
           if (steers.length > 0) {
             const sg = document.createElement("div");
             sg.className = "step-sub-group";
@@ -2397,9 +2439,14 @@
         pcMsg.logs.push(`${stamp} [${pct}%] ${text}`);
       }
       pcMsg.percent = Math.max(Number(pcMsg.percent) || 0, Number(pct) || 5);
+      pcMsg.collapsed = false;
       schedulePutMsg(pcMsg, 600);
       if (created) renderChatFeed(true);
       else patchMessageRow(pcMsg, true);
+      // 手机端发起任务进入思考与执行阶段：单屏/窄屏自动切至日志页展示思考过程，宽屏分屏左栏自动贴底跟踪
+      if (pcMsg.status === "working") {
+        syncViewFromMobile("log");
+      }
     }
 
     function base64ToUint8Array(b64) {
@@ -2477,6 +2524,7 @@
         if ((targetMsg.pendingAutoOpen && state.followLive) || isPrivateScreenFile) {
           targetMsg.pendingAutoOpen = false;
           await loadResultForMessage(targetMsg, isPrivateScreenFile);
+          if (state.followLive) syncViewFromMobile("result");
         }
       } else if (isPrivateScreenFile) {
         // 本屏主动拉取的历史文件：只在本屏打开，绝不影响其他屏和手机
@@ -2521,6 +2569,7 @@
         if (state.followLive) {
           if (!hasFile || (pcMsg.file && pcMsg.file.cached)) {
             await loadResultForMessage(pcMsg, false);
+            syncViewFromMobile("result");
           } else {
             pcMsg.pendingAutoOpen = true;
           }
@@ -2637,6 +2686,55 @@
       }
     }
 
+    async function handleScreenSyncPacket(pkt) {
+      if (!pkt || !state.followLive) return;
+      const tab = pkt.tab === "log" ? "log" : "result";
+      if (tab === "log") {
+        syncViewFromMobile("log");
+        return;
+      }
+      // 手机端切到结果页或查看某条历史时：大屏同步切换至对应条目并显示结果
+      const rid = String(pkt.req_id || "").trim();
+      const fid = String(pkt.file_id || "").trim();
+      const curRid = state.currentResult?.reqId || "";
+      const curFid = state.currentResult?.fileMeta?.file_id || state.currentResult?.fileRecord?.file_id || "";
+      if ((rid && rid !== curRid) || (fid && fid !== curFid)) {
+        const localMsg = (rid && state.messages.find((m) => m.role === "pc" && (m.reqId === rid || m.id === rid)))
+          || (fid && state.messages.find((m) => m.role === "pc" && m.file && m.file.file_id === fid))
+          || null;
+        if (localMsg) {
+          if (localMsg.file && localMsg.file.file_id && !localMsg.file.cached && !localMsg.file.receiving) {
+            requestScreenFile(localMsg.file.file_id, { msgId: localMsg.id, fallbackText: localMsg.text || "", title: localMsg.promptText || "" });
+          } else {
+            await loadResultForMessage(localMsg, false);
+          }
+        } else if (fid) {
+          const ok = await loadResultByFileId(fid, "", "");
+          if (!ok) requestScreenFile(fid, {});
+        } else if (rid) {
+          const rem = (state.remoteHistory || []).find((r) => r.req_id === rid);
+          if (rem) {
+            const ps = splitPromptSteers(rem.user_text || "—", null);
+            state.activeSidebarKey = rem.req_id || "";
+            renderHistorySidebar();
+            if (rem.file_id) {
+              const ok = await loadResultByFileId(rem.file_id, rem.reply_text || "", ps.main);
+              if (!ok) requestScreenFile(rem.file_id, { fallbackText: rem.reply_text || "", title: ps.main });
+            } else {
+              const embed = extractEmbeddedHtml(rem.reply_text || "");
+              state.currentResult = {
+                reqId: rem.req_id || "", title: ps.main, text: rem.reply_text || "",
+                embeddedHtml: embed, showSource: false, fileMeta: null, fileRecord: null
+              };
+              await renderResultPane(state.currentResult);
+              updateBadges();
+            }
+          }
+        }
+      }
+      syncViewFromMobile("result");
+    }
+
     function connectBroker() {
       if (typeof window.mqtt === "undefined") { showToast(t("err.noMqttLib"), 5000, "danger"); return; }
       if (!isCfgValid(state.cfg)) { openBindModal(); return; }
@@ -2658,7 +2756,7 @@
       client.on("connect", () => {
         state.brokerState = "connected";
         renderStatusStrip(); updateConnButton();
-        client.subscribe([tp.status, tp.progress, tp.file, tp.resp, tp.screenResp, tp.screenFile], { qos: 1 });
+        client.subscribe([tp.status, tp.progress, tp.file, tp.resp, tp.screenSync, tp.screenResp, tp.screenFile], { qos: 1 });
         if (state.cfg.readSecret) requestScreenHistory();
       });
       client.on("reconnect", () => { state.brokerState = "reconnecting"; renderStatusStrip(); updateConnButton(); });
@@ -2680,6 +2778,7 @@
         if (topic === tp.progress) { handleProgressPacket(parsed); return; }
         if (topic === tp.file) { handleFileChunkPacket(parsed, false); return; }
         if (topic === tp.resp) { handleBroadcastResp(parsed); return; }
+        if (topic === tp.screenSync) { handleScreenSyncPacket(parsed); return; }
         if (topic === tp.screenFile) { handleFileChunkPacket(parsed, true); return; }
         if (topic === tp.screenResp) { handlePrivateScreenResp(parsed); return; }
       });
@@ -3355,7 +3454,10 @@
       document.getElementById("btnImmersiveSidebar").addEventListener("click", () => setSidebarOpen(!sbState.open));
       document.getElementById("btnImmersiveToggleView").addEventListener("click", () => {
         if (window.innerWidth <= 900) {
-          setViewMode(state.viewMode === "log" ? "result" : "log");
+          const curEff = state.viewMode === "split" ? (state.mobileActivePane || "result") : state.viewMode;
+          const next = curEff === "log" ? "result" : "log";
+          state.mobileActivePane = next;
+          setViewMode(next, false);
         } else {
           const order = ["split", "result", "log"];
           setViewMode(order[(order.indexOf(state.viewMode) + 1) % order.length]);
