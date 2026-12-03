@@ -1,0 +1,1546 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="precision-dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0B0F19" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Remote Control Console</title>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <style>
+    :root,
+    [data-theme="precision-dark"] {
+      color-scheme: dark;
+      --bg-canvas: #0B0F19;
+      --bg-surface: #111827;
+      --bg-subtle: #1E293B;
+      --bg-hover: #243247;
+      --bg-selected: rgba(56, 189, 248, 0.14);
+      --table-stripe: #162032;
+      --table-hover: #1E293B;
+      --text-primary: #F8FAFC;
+      --text-secondary: #94A3B8;
+      --accent: #38BDF8;
+      --accent-hover: #0EA5E9;
+      --ok: #34D399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --warn: #FBBF24;
+      --warn-soft: rgba(251, 191, 36, 0.15);
+      --danger: #FB7185;
+      --danger-soft: rgba(251, 113, 133, 0.15);
+      --border: 1px solid rgba(255, 255, 255, 0.08);
+      --border-strong: 1px solid rgba(255, 255, 255, 0.16);
+      --radius-card: 10px;
+      --radius-btn: 6px;
+      --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.28);
+      --font-sans: "Inter", "Segoe UI", "Roboto", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
+      --font-mono: "JetBrains Mono", "Fira Code", Consolas, ui-monospace, monospace;
+      accent-color: var(--accent);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 深色主题滚动条与原生下拉选项防穿帮 */
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: #334155 var(--bg-surface);
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg-surface); }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    select option {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    /* 顶部栏：紧凑 40px */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      height: 40px;
+      padding: 0 10px;
+      background: var(--bg-surface);
+      border-bottom: var(--border);
+      flex-shrink: 0;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .brand-icon {
+      width: 18px;
+      height: 18px;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .topbar h1 {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    /* 单行紧凑指标条：34px */
+    .status-strip {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      min-height: 34px;
+      padding: 0 10px;
+      background: var(--bg-surface);
+      border-bottom: var(--border);
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .metric-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      white-space: nowrap;
+      border-right: var(--border);
+      font-size: 12px;
+    }
+    .metric-item:first-child { padding-left: 0; }
+    .metric-item:last-child { border-right: none; }
+    .metric-label { color: var(--text-secondary); }
+    .metric-val {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot-ok { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+    .dot-warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+    .dot-danger { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+    .dot-muted { background: var(--text-secondary); }
+
+    /* 通用按钮与控件 */
+    button, select, input, textarea {
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius-btn);
+      border: var(--border-strong);
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 160ms ease-out, border-color 160ms ease-out, opacity 160ms ease-out;
+    }
+    .btn:hover:not(:disabled) { background: var(--bg-hover); }
+    .btn:active:not(:disabled) { transform: translateY(0.5px); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #0B0F19;
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .btn-danger {
+      background: var(--danger-soft);
+      border-color: rgba(251, 113, 133, 0.35);
+      color: var(--danger);
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: rgba(251, 113, 133, 0.25);
+    }
+    .btn-icon { width: 14px; height: 14px; flex-shrink: 0; }
+
+    .ctrl-select, .ctrl-input, .ctrl-textarea {
+      background: var(--bg-canvas);
+      border: var(--border-strong);
+      border-radius: var(--radius-btn);
+      padding: 0 8px;
+      height: 28px;
+      outline: none;
+      transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+    }
+    .ctrl-select:focus, .ctrl-input:focus, .ctrl-textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+    }
+    .ctrl-textarea {
+      height: auto;
+      padding: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      resize: vertical;
+      width: 100%;
+    }
+
+    /* 主工作区：100vh 高度链 flex: 1; min-height: 0 */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 8px;
+      padding: 8px;
+      overflow: hidden;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--bg-surface);
+      border: var(--border);
+      border-radius: var(--radius-card);
+      overflow: hidden;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      height: 36px;
+      padding: 0 10px;
+      border-bottom: var(--border);
+      flex-shrink: 0;
+    }
+    .panel-head h2 {
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .panel-head-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .panel-body {
+      flex: 1;
+      min-height: 0;
+      padding: 10px;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* 快捷动作条 */
+    .quick-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .field-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field label {
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+    .action-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .action-row .ctrl-select { flex: 1; min-width: 0; }
+    .action-row .ctrl-input { flex: 1; min-width: 0; }
+
+    .send-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .send-footer .btn-primary {
+      flex: 1;
+      height: 32px;
+    }
+
+    /* 最新回执摘要块 */
+    .resp-preview {
+      flex: 1;
+      min-height: 90px;
+      background: var(--bg-canvas);
+      border: var(--border);
+      border-radius: var(--radius-btn);
+      padding: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-primary);
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    /* 报文日志表 */
+    .table-wrap {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 600;
+      text-align: left;
+      height: 28px;
+      padding: 0 8px;
+      border-bottom: var(--border);
+      vertical-align: middle;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    tbody td {
+      height: 28px;
+      padding: 0 8px;
+      border-bottom: var(--border);
+      font-size: 12px;
+      vertical-align: middle;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    tbody tr:nth-child(even) { background: var(--table-stripe); }
+    tbody tr:hover { background: var(--table-hover); cursor: pointer; }
+    tbody tr.is-selected {
+      background: var(--bg-selected);
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+    }
+    .badge-tx { background: rgba(56, 189, 248, 0.16); color: var(--accent); }
+    .badge-ok { background: var(--ok-soft); color: var(--ok); }
+    .badge-warn { background: var(--warn-soft); color: var(--warn); }
+    .badge-err { background: var(--danger-soft); color: var(--danger); }
+
+    /* 详情栏 */
+    .detail-pane {
+      height: 148px;
+      flex-shrink: 0;
+      border-top: var(--border);
+      background: var(--bg-canvas);
+      display: flex;
+      flex-direction: column;
+    }
+    .detail-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 28px;
+      padding: 0 10px;
+      border-bottom: var(--border);
+      background: var(--bg-surface);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .detail-code {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 8px 10px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    /* 模态对话框 */
+    .modal-mask {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(4, 8, 18, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+    }
+    .modal-mask.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 440px;
+      max-height: 92vh;
+      background: var(--bg-surface);
+      border: var(--border-strong);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-sm { max-width: 340px; }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 40px;
+      padding: 0 12px;
+      border-bottom: var(--border);
+    }
+    .modal-head h3 { font-size: 14px; font-weight: 600; }
+    .modal-body {
+      padding: 12px;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .modal-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .modal-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 10px 12px;
+      border-top: var(--border);
+      background: var(--bg-canvas);
+    }
+    .modal-foot-split {
+      justify-content: space-between;
+    }
+    .error-inline {
+      font-size: 12px;
+      color: var(--danger);
+      min-height: 16px;
+    }
+
+    /* 移动端自适应 */
+    @media (max-width: 820px) {
+      .workspace {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+        overflow: auto;
+      }
+      .app-shell {
+        height: auto;
+        min-height: 100dvh;
+        overflow: visible;
+      }
+      .panel-log {
+        min-height: 360px;
+      }
+      .modal-grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶栏 -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="14" rx="2"></rect>
+          <path d="M8 20h8"></path>
+          <path d="M12 18v2"></path>
+          <path d="M7 11h3l1.5-3 2 6 1.5-3h2"></path>
+        </svg>
+        <h1 data-i18n="app.title">远程指令控制台</h1>
+      </div>
+      <div class="topbar-actions">
+        <select id="langSelect" class="ctrl-select" aria-label="Language" style="height:28px;">
+          <option value="zh-CN">中文</option>
+          <option value="en-US">English</option>
+          <option value="ru-RU">Русский</option>
+        </select>
+        <button id="btnToggleConn" class="btn" type="button" data-i18n="btn.connect">连接</button>
+        <button id="btnOpenCfg" class="btn" type="button" data-i18n="btn.config">配置</button>
+      </div>
+    </header>
+
+    <!-- 单行紧凑指标条 -->
+    <div class="status-strip">
+      <div class="metric-item">
+        <span class="dot dot-muted" id="dotBroker"></span>
+        <span class="metric-label">Broker</span>
+        <span class="metric-val" id="valBroker">—</span>
+      </div>
+      <div class="metric-item">
+        <span class="dot dot-muted" id="dotPc"></span>
+        <span class="metric-label">PC</span>
+        <span class="metric-val" id="valPc">—</span>
+      </div>
+      <div class="metric-item">
+        <span class="metric-label">Device</span>
+        <span class="metric-val" id="valDevice">—</span>
+      </div>
+      <div class="metric-item">
+        <span class="metric-label">RTT</span>
+        <span class="metric-val" id="valRtt">—</span>
+      </div>
+      <div class="metric-item">
+        <span class="metric-label">TX/RX</span>
+        <span class="metric-val" id="valCount">0 / 0</span>
+      </div>
+    </div>
+
+    <!-- 主工作区 -->
+    <main class="workspace">
+      <!-- 左侧：控制指令面板 -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2 data-i18n="panel.command">指令下发</h2>
+          <div class="panel-head-tools">
+            <button id="btnQuickPing" class="btn" type="button">Ping</button>
+            <button id="btnQuickSys" class="btn" type="button" data-i18n="btn.sysInfo">主机状态</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="field-grid">
+            <div class="field">
+              <label for="selAction" data-i18n="label.action">指令</label>
+              <div class="action-row">
+                <select id="selAction" class="ctrl-select">
+                  <option value="ping">ping</option>
+                  <option value="sys_info">sys_info</option>
+                  <option value="echo">echo</option>
+                  <option value="__custom__" data-i18n="opt.custom">自定义...</option>
+                </select>
+                <input id="inpCustomAction" class="ctrl-input mono" type="text" style="display:none;" data-i18n-placeholder="ph.customAction" placeholder="action" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="txtParams" data-i18n="label.params">参数 (JSON)</label>
+              <textarea id="txtParams" class="ctrl-textarea" rows="5" spellcheck="false">{}</textarea>
+            </div>
+          </div>
+
+          <div class="error-inline" id="cmdError"></div>
+
+          <div class="send-footer">
+            <button id="btnFormatJson" class="btn" type="button" data-i18n="btn.format">格式化</button>
+            <button id="btnSendCmd" class="btn btn-primary" type="button" data-i18n="btn.send">签名并发送</button>
+          </div>
+
+          <div class="field" style="flex:1; min-height:0;">
+            <label data-i18n="label.lastResp">最新回执</label>
+            <pre class="resp-preview" id="lastResp">—</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右侧：实时报文日志表 + 详情 -->
+      <section class="panel panel-log">
+        <div class="panel-head">
+          <h2 data-i18n="panel.logs">通信日志</h2>
+          <div class="panel-head-tools">
+            <select id="selLogFilter" class="ctrl-select" style="height:26px;">
+              <option value="all" data-i18n="filter.all">全部</option>
+              <option value="TX">TX</option>
+              <option value="RX">RX</option>
+              <option value="SYS">SYS</option>
+            </select>
+            <button id="btnClearLogs" class="btn btn-danger" type="button" data-i18n="btn.clear">清空</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:74px;" data-i18n="col.time">时间</th>
+                <th style="width:58px;" data-i18n="col.dir">方向</th>
+                <th style="width:92px;" data-i18n="col.action">指令/状态</th>
+                <th style="width:68px;" data-i18n="col.rtt">耗时</th>
+                <th data-i18n="col.summary">摘要</th>
+              </tr>
+            </thead>
+            <tbody id="logTbody"></tbody>
+          </table>
+        </div>
+
+        <div class="detail-pane">
+          <div class="detail-bar">
+            <span id="detailTitle" class="mono">—</span>
+            <button id="btnCopyDetail" class="btn" type="button" style="height:22px;padding:0 8px;font-size:11px;" data-i18n="btn.copy">复制</button>
+          </div>
+          <pre class="detail-code" id="detailCode">—</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 连接配置弹窗 -->
+  <div class="modal-mask" id="cfgModal" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 data-i18n="modal.cfgTitle">连接配置</h3>
+        <button id="btnCloseCfg" class="btn" type="button" style="height:24px;padding:0 8px;">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="cfgUrl">WSS URL</label>
+          <input id="cfgUrl" class="ctrl-input mono" type="text" placeholder="wss://xxxx.emqxsl.cn:8084/mqtt" />
+        </div>
+        <div class="modal-grid-2">
+          <div class="field">
+            <label for="cfgPrefix">Topic Prefix</label>
+            <input id="cfgPrefix" class="ctrl-input mono" type="text" placeholder="ctrl" />
+          </div>
+          <div class="field">
+            <label for="cfgDevice">Device ID</label>
+            <input id="cfgDevice" class="ctrl-input mono" type="text" placeholder="pc01" />
+          </div>
+        </div>
+        <div class="modal-grid-2">
+          <div class="field">
+            <label for="cfgUser" data-i18n="label.username">用户名</label>
+            <input id="cfgUser" class="ctrl-input mono" type="text" autocomplete="username" />
+          </div>
+          <div class="field">
+            <label for="cfgPass" data-i18n="label.password">密码</label>
+            <input id="cfgPass" class="ctrl-input mono" type="password" autocomplete="current-password" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="cfgSecret">APP_SECRET (HMAC-SHA256)</label>
+          <input id="cfgSecret" class="ctrl-input mono" type="password" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="cfgToken" data-i18n="label.quickImport">配置口令 (Base64)</label>
+          <div class="action-row">
+            <input id="cfgToken" class="ctrl-input mono" type="text" data-i18n-placeholder="ph.token" placeholder="粘贴或导出" />
+            <button id="btnImportToken" class="btn" type="button" data-i18n="btn.import">导入</button>
+            <button id="btnExportToken" class="btn" type="button" data-i18n="btn.export">导出</button>
+          </div>
+        </div>
+        <div class="error-inline" id="cfgError"></div>
+      </div>
+      <div class="modal-foot modal-foot-split">
+        <button id="btnResetCfg" class="btn btn-danger" type="button" data-i18n="btn.resetCfg">清除本地配置</button>
+        <div style="display:flex;gap:8px;">
+          <button id="btnCancelCfg" class="btn" type="button" data-i18n="btn.cancel">取消</button>
+          <button id="btnSaveCfg" class="btn btn-primary" type="button" data-i18n="btn.saveConnect">保存并连接</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 高危操作二次确认弹窗 -->
+  <div class="modal-mask" id="confirmModal" role="dialog" aria-modal="true">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3 id="confirmTitle" data-i18n="modal.confirmTitle">确认操作</h3>
+      </div>
+      <div class="modal-body">
+        <div id="confirmMsg" style="font-size:13px;"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="btnConfirmCancel" class="btn" type="button" data-i18n="btn.cancel">取消</button>
+        <button id="btnConfirmOk" class="btn btn-danger" type="button" data-i18n="btn.confirm">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    "use strict";
+
+    /* ==================== 1. 多语言字典 (zh-CN / en-US / ru-RU) ==================== */
+    const I18N_DICT = {
+      "zh-CN": {
+        "app.title": "远程指令控制台",
+        "btn.connect": "连接",
+        "btn.disconnect": "断开",
+        "btn.config": "配置",
+        "btn.sysInfo": "主机状态",
+        "btn.format": "格式化",
+        "btn.send": "签名并发送",
+        "btn.clear": "清空",
+        "btn.copy": "复制",
+        "btn.copied": "已复制",
+        "btn.import": "导入",
+        "btn.export": "导出",
+        "btn.resetCfg": "清除本地配置",
+        "btn.cancel": "取消",
+        "btn.saveConnect": "保存并连接",
+        "btn.confirm": "确认",
+        "panel.command": "指令下发",
+        "panel.logs": "通信日志",
+        "label.action": "指令",
+        "label.params": "参数 (JSON)",
+        "label.lastResp": "最新回执",
+        "label.username": "用户名",
+        "label.password": "密码",
+        "label.quickImport": "配置口令 (Base64)",
+        "opt.custom": "自定义...",
+        "ph.customAction": "输入动作名",
+        "ph.token": "粘贴或导出",
+        "filter.all": "全部",
+        "col.time": "时间",
+        "col.dir": "方向",
+        "col.action": "指令/状态",
+        "col.rtt": "耗时",
+        "col.summary": "摘要",
+        "modal.cfgTitle": "连接配置",
+        "modal.confirmTitle": "确认操作",
+        "state.idle": "未连接",
+        "state.connecting": "连接中",
+        "state.connected": "已连接",
+        "state.reconnecting": "重连中",
+        "state.online": "在线",
+        "state.offline": "离线",
+        "state.unknown": "未知",
+        "err.noMqttLib": "mqtt.js 未加载，请检查网络",
+        "err.notConnected": "Broker 未连接",
+        "err.cfgIncomplete": "请先完整填写 WSS URL、账号、Device ID 与 APP_SECRET",
+        "err.badJson": "参数必须为合法 JSON 对象",
+        "err.badAction": "请输入有效指令名",
+        "err.badToken": "配置口令格式无效",
+        "err.timeout": "回执超时",
+        "confirm.clearLogs": "清空全部通信日志？",
+        "confirm.resetCfg": "清除浏览器本地保存的连接配置与密钥？"
+      },
+      "en-US": {
+        "app.title": "Remote Control Console",
+        "btn.connect": "Connect",
+        "btn.disconnect": "Disconnect",
+        "btn.config": "Config",
+        "btn.sysInfo": "Host Info",
+        "btn.format": "Format",
+        "btn.send": "Sign & Send",
+        "btn.clear": "Clear",
+        "btn.copy": "Copy",
+        "btn.copied": "Copied",
+        "btn.import": "Import",
+        "btn.export": "Export",
+        "btn.resetCfg": "Reset Local Config",
+        "btn.cancel": "Cancel",
+        "btn.saveConnect": "Save & Connect",
+        "btn.confirm": "Confirm",
+        "panel.command": "Command Dispatch",
+        "panel.logs": "Traffic Log",
+        "label.action": "Action",
+        "label.params": "Params (JSON)",
+        "label.lastResp": "Latest Response",
+        "label.username": "Username",
+        "label.password": "Password",
+        "label.quickImport": "Config Token (Base64)",
+        "opt.custom": "Custom...",
+        "ph.customAction": "action name",
+        "ph.token": "paste or export",
+        "filter.all": "All",
+        "col.time": "Time",
+        "col.dir": "Dir",
+        "col.action": "Action/State",
+        "col.rtt": "RTT",
+        "col.summary": "Summary",
+        "modal.cfgTitle": "Connection Config",
+        "modal.confirmTitle": "Confirm Action",
+        "state.idle": "Idle",
+        "state.connecting": "Connecting",
+        "state.connected": "Connected",
+        "state.reconnecting": "Reconnecting",
+        "state.online": "Online",
+        "state.offline": "Offline",
+        "state.unknown": "Unknown",
+        "err.noMqttLib": "mqtt.js failed to load",
+        "err.notConnected": "Broker disconnected",
+        "err.cfgIncomplete": "Fill WSS URL, credentials, Device ID and APP_SECRET",
+        "err.badJson": "Params must be a valid JSON object",
+        "err.badAction": "Action name is required",
+        "err.badToken": "Invalid Base64 config token",
+        "err.timeout": "Response timeout",
+        "confirm.clearLogs": "Clear all traffic logs?",
+        "confirm.resetCfg": "Clear locally stored connection credentials and secret?"
+      },
+      "ru-RU": {
+        "app.title": "Консоль управления",
+        "btn.connect": "Подключить",
+        "btn.disconnect": "Отключить",
+        "btn.config": "Настройки",
+        "btn.sysInfo": "Состояние ПК",
+        "btn.format": "Формат",
+        "btn.send": "Подписать и отправить",
+        "btn.clear": "Очистить",
+        "btn.copy": "Копировать",
+        "btn.copied": "Скопировано",
+        "btn.import": "Импорт",
+        "btn.export": "Экспорт",
+        "btn.resetCfg": "Сбросить настройки",
+        "btn.cancel": "Отмена",
+        "btn.saveConnect": "Сохранить и подключить",
+        "btn.confirm": "Подтвердить",
+        "panel.command": "Отправка команд",
+        "panel.logs": "Журнал обмена",
+        "label.action": "Команда",
+        "label.params": "Параметры (JSON)",
+        "label.lastResp": "Последний ответ",
+        "label.username": "Логин",
+        "label.password": "Пароль",
+        "label.quickImport": "Токен настроек (Base64)",
+        "opt.custom": "Другая...",
+        "ph.customAction": "имя команды",
+        "ph.token": "вставить или экспорт",
+        "filter.all": "Все",
+        "col.time": "Время",
+        "col.dir": "Тип",
+        "col.action": "Команда/Статус",
+        "col.rtt": "RTT",
+        "col.summary": "Сводка",
+        "modal.cfgTitle": "Параметры подключения",
+        "modal.confirmTitle": "Подтверждение",
+        "state.idle": "Отключён",
+        "state.connecting": "Подключение",
+        "state.connected": "Подключён",
+        "state.reconnecting": "Переподкл.",
+        "state.online": "В сети",
+        "state.offline": "Не в сети",
+        "state.unknown": "Неизвестно",
+        "err.noMqttLib": "Не удалось загрузить mqtt.js",
+        "err.notConnected": "Нет связи с брокером",
+        "err.cfgIncomplete": "Заполните WSS URL, логин, пароль, Device ID и APP_SECRET",
+        "err.badJson": "Параметры должны быть JSON-объектом",
+        "err.badAction": "Укажите имя команды",
+        "err.badToken": "Некорректный токен Base64",
+        "err.timeout": "Таймаут ответа",
+        "confirm.clearLogs": "Очистить весь журнал обмена?",
+        "confirm.resetCfg": "Удалить сохранённые настройки и ключ?"
+      }
+    };
+
+    const STORAGE_KEY_CFG = "rc_proto_cfg_v1";
+    const STORAGE_KEY_LANG = "rc_proto_lang_v1";
+    const PRESET_PARAMS = {
+      ping: { note: "mobile-check" },
+      sys_info: {},
+      echo: { msg: "hello pc", value: 42 }
+    };
+
+    let currentLang = localStorage.getItem(STORAGE_KEY_LANG) || "zh-CN";
+    if (!I18N_DICT[currentLang]) currentLang = "zh-CN";
+
+    function t(key) {
+      return (I18N_DICT[currentLang] && I18N_DICT[currentLang][key]) || I18N_DICT["zh-CN"][key] || key;
+    }
+
+    function applyI18n() {
+      document.documentElement.lang = currentLang;
+      document.getElementById("langSelect").value = currentLang;
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        el.textContent = t(el.getAttribute("data-i18n"));
+      });
+      document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+        el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+      });
+      renderStatusStrip();
+      updateConnButton();
+    }
+
+    /* ==================== 2. 跨语言规范 JSON 与 HMAC-SHA256 ==================== */
+    function canonicalJson(val) {
+      if (val === null || typeof val !== "object") {
+        return JSON.stringify(val);
+      }
+      if (Array.isArray(val)) {
+        return "[" + val.map((item) => canonicalJson(item)).join(",") + "]";
+      }
+      const keys = Object.keys(val).sort();
+      return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalJson(val[k])).join(",") + "}";
+    }
+
+    // 纯 JS SHA-256（仅在 file:// 非安全上下文无 crypto.subtle 时自动回退使用）
+    function sha256BytesFallback(data) {
+      const K = [
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+      ];
+      let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+      let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+
+      const bitLen = data.length * 8;
+      const paddedLen = Math.ceil((data.length + 9) / 64) * 64;
+      const buf = new Uint8Array(paddedLen);
+      buf.set(data);
+      buf[data.length] = 0x80;
+      const view = new DataView(buf.buffer);
+      view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+      view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+      const w = new Uint32Array(64);
+      for (let off = 0; off < paddedLen; off += 64) {
+        for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
+        for (let i = 16; i < 64; i++) {
+          const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+          const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+          w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+        }
+        let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+        for (let i = 0; i < 64; i++) {
+          const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+          const ch = (e & f) ^ (~e & g);
+          const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+          const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+          const maj = (a & b) ^ (a & c) ^ (b & c);
+          const temp2 = (S0 + maj) >>> 0;
+          h = g; g = f; f = e; e = (d + temp1) >>> 0;
+          d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+        }
+        h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+        h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+      }
+      const out = new Uint8Array(32);
+      const outView = new DataView(out.buffer);
+      [h0, h1, h2, h3, h4, h5, h6, h7].forEach((v, idx) => outView.setUint32(idx * 4, v, false));
+      return out;
+    }
+
+    async function hmacSha256Hex(secret, message) {
+      const enc = new TextEncoder();
+      const keyBytes = enc.encode(secret);
+      const msgBytes = enc.encode(message);
+
+      if (window.crypto && window.crypto.subtle) {
+        const key = await window.crypto.subtle.importKey(
+          "raw",
+          keyBytes,
+          { name: "HMAC", hash: "SHA-256" },
+          false,
+          ["sign"]
+        );
+        const sigBuf = await window.crypto.subtle.sign("HMAC", key, msgBytes);
+        return Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+
+      // 降级纯 JS HMAC-SHA256
+      const blockSize = 64;
+      let k = keyBytes.length > blockSize ? sha256BytesFallback(keyBytes) : keyBytes;
+      const kPad = new Uint8Array(blockSize);
+      kPad.set(k);
+      const iPad = new Uint8Array(blockSize + msgBytes.length);
+      const oPad = new Uint8Array(blockSize + 32);
+      for (let i = 0; i < blockSize; i++) {
+        iPad[i] = kPad[i] ^ 0x36;
+        oPad[i] = kPad[i] ^ 0x5c;
+      }
+      iPad.set(msgBytes, blockSize);
+      const inner = sha256BytesFallback(iPad);
+      oPad.set(inner, blockSize);
+      const digest = sha256BytesFallback(oPad);
+      return Array.from(digest).map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    /* ==================== 3. 状态与本地配置 ==================== */
+    const state = {
+      cfg: loadCfg(),
+      client: null,
+      brokerState: "idle", // idle | connecting | connected | reconnecting
+      pcState: "unknown",  // unknown | online | offline
+      pcHost: "",
+      lastRttMs: null,
+      txCount: 0,
+      rxCount: 0,
+      pending: new Map(), // req_id -> { sentAt, action, timer }
+      logs: [],
+      selectedLogId: null,
+      confirmAction: null
+    };
+
+    function loadCfg() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_CFG);
+        if (!raw) return { url: "", prefix: "ctrl", deviceId: "pc01", username: "", password: "", secret: "" };
+        const parsed = JSON.parse(raw);
+        return {
+          url: parsed.url || "",
+          prefix: parsed.prefix || "ctrl",
+          deviceId: parsed.deviceId || "pc01",
+          username: parsed.username || "",
+          password: parsed.password || "",
+          secret: parsed.secret || ""
+        };
+      } catch {
+        return { url: "", prefix: "ctrl", deviceId: "pc01", username: "", password: "", secret: "" };
+      }
+    }
+
+    function isCfgValid(cfg) {
+      return Boolean(cfg.url && cfg.deviceId && cfg.username && cfg.password && cfg.secret);
+    }
+
+    function topics() {
+      const p = (state.cfg.prefix || "ctrl").replace(/^\/+|\/+$/g, "");
+      const d = state.cfg.deviceId;
+      return {
+        status: `${p}/${d}/status`,
+        cmd: `${p}/${d}/cmd`,
+        resp: `${p}/${d}/resp`
+      };
+    }
+
+    /* ==================== 4. UI 渲染 ==================== */
+    function setDot(el, cls) {
+      el.className = "dot " + cls;
+    }
+
+    function renderStatusStrip() {
+      const dotBroker = document.getElementById("dotBroker");
+      const valBroker = document.getElementById("valBroker");
+      const dotPc = document.getElementById("dotPc");
+      const valPc = document.getElementById("valPc");
+
+      const brokerMap = {
+        idle: ["dot-muted", t("state.idle")],
+        connecting: ["dot-warn", t("state.connecting")],
+        reconnecting: ["dot-warn", t("state.reconnecting")],
+        connected: ["dot-ok", t("state.connected")]
+      };
+      const [bDot, bText] = brokerMap[state.brokerState] || brokerMap.idle;
+      setDot(dotBroker, bDot);
+      valBroker.textContent = bText;
+
+      if (state.pcState === "online") {
+        setDot(dotPc, "dot-ok");
+        valPc.textContent = state.pcHost ? `${t("state.online")} (${state.pcHost})` : t("state.online");
+      } else if (state.pcState === "offline") {
+        setDot(dotPc, "dot-danger");
+        valPc.textContent = t("state.offline");
+      } else {
+        setDot(dotPc, "dot-muted");
+        valPc.textContent = t("state.unknown");
+      }
+
+      document.getElementById("valDevice").textContent = state.cfg.deviceId || "—";
+      document.getElementById("valRtt").textContent = state.lastRttMs !== null ? `${state.lastRttMs} ms` : "—";
+      document.getElementById("valCount").textContent = `${state.txCount} / ${state.rxCount}`;
+    }
+
+    function updateConnButton() {
+      const btn = document.getElementById("btnToggleConn");
+      const active = state.brokerState === "connected" || state.brokerState === "connecting" || state.brokerState === "reconnecting";
+      btn.textContent = active ? t("btn.disconnect") : t("btn.connect");
+      btn.className = active ? "btn btn-danger" : "btn btn-primary";
+    }
+
+    function formatTime(d) {
+      return d.toTimeString().slice(0, 8);
+    }
+
+    function addLog(dir, actionLabel, rttText, summary, payloadObj, level = "ok") {
+      const entry = {
+        id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+        time: formatTime(new Date()),
+        dir,
+        actionLabel,
+        rttText: rttText || "—",
+        summary,
+        level,
+        raw: typeof payloadObj === "string" ? payloadObj : JSON.stringify(payloadObj, null, 2)
+      };
+      state.logs.unshift(entry);
+      if (state.logs.length > 200) state.logs.pop();
+      if (!state.selectedLogId) state.selectedLogId = entry.id;
+      renderLogs();
+      selectLog(entry.id);
+    }
+
+    function renderLogs() {
+      const filter = document.getElementById("selLogFilter").value;
+      const tbody = document.getElementById("logTbody");
+      const list = filter === "all" ? state.logs : state.logs.filter((x) => x.dir === filter);
+
+      tbody.innerHTML = "";
+      if (list.length === 0) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td colspan="5" style="text-align:center;color:var(--text-secondary);">—</td>`;
+        tbody.appendChild(tr);
+        return;
+      }
+
+      list.forEach((item) => {
+        const tr = document.createElement("tr");
+        if (item.id === state.selectedLogId) tr.className = "is-selected";
+        const badgeCls = item.dir === "TX"
+          ? "badge-tx"
+          : (item.level === "err" ? "badge-err" : item.level === "warn" ? "badge-warn" : "badge-ok");
+
+        tr.innerHTML = `
+          <td class="mono">${item.time}</td>
+          <td><span class="badge ${badgeCls}">${item.dir}</span></td>
+          <td class="mono" title="${escapeHtml(item.actionLabel)}">${escapeHtml(item.actionLabel)}</td>
+          <td class="mono">${escapeHtml(item.rttText)}</td>
+          <td class="mono" title="${escapeHtml(item.summary)}">${escapeHtml(item.summary)}</td>
+        `;
+        tr.addEventListener("click", () => selectLog(item.id));
+        tbody.appendChild(tr);
+      });
+    }
+
+    function selectLog(id) {
+      state.selectedLogId = id;
+      const found = state.logs.find((x) => x.id === id);
+      document.getElementById("detailTitle").textContent = found ? `${found.time} · ${found.dir} · ${found.actionLabel}` : "—";
+      document.getElementById("detailCode").textContent = found ? found.raw : "—";
+      renderLogs();
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+      }[m]));
+    }
+
+    /* ==================== 5. MQTT 连接与断线重连 ==================== */
+    function connectBroker() {
+      if (typeof window.mqtt === "undefined") {
+        addLog("SYS", "mqtt.js", "—", t("err.noMqttLib"), { error: t("err.noMqttLib") }, "err");
+        return;
+      }
+      if (!isCfgValid(state.cfg)) {
+        openConfigModal();
+        return;
+      }
+      disconnectBroker(true);
+
+      state.brokerState = "connecting";
+      state.pcState = "unknown";
+      renderStatusStrip();
+      updateConnButton();
+
+      const tp = topics();
+      const clientId = "web_" + state.cfg.deviceId + "_" + Math.random().toString(16).slice(2, 8);
+
+      const client = window.mqtt.connect(state.cfg.url, {
+        clientId,
+        username: state.cfg.username,
+        password: state.cfg.password,
+        keepalive: 30,
+        reconnectPeriod: 2000,
+        connectTimeout: 10000,
+        clean: true
+      });
+      state.client = client;
+
+      client.on("connect", () => {
+        state.brokerState = "connected";
+        renderStatusStrip();
+        updateConnButton();
+        client.subscribe([tp.status, tp.resp], { qos: 1 });
+        addLog("SYS", "connect", "—", tp.status, { url: state.cfg.url, subscribed: [tp.status, tp.resp] }, "ok");
+      });
+
+      client.on("reconnect", () => {
+        state.brokerState = "reconnecting";
+        renderStatusStrip();
+        updateConnButton();
+      });
+
+      client.on("close", () => {
+        if (state.client === client && state.brokerState !== "reconnecting") {
+          state.brokerState = "idle";
+          renderStatusStrip();
+          updateConnButton();
+        }
+      });
+
+      client.on("error", (err) => {
+        addLog("SYS", "error", "—", err.message || String(err), { error: String(err) }, "err");
+      });
+
+      client.on("message", (topic, buf) => {
+        const text = buf.toString("utf-8");
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch { parsed = { raw: text }; }
+
+        if (topic === tp.status) {
+          state.pcState = parsed.state === "online" ? "online" : "offline";
+          state.pcHost = parsed.hostname || "";
+          renderStatusStrip();
+          addLog("SYS", state.pcState, "—", parsed.hostname || parsed.reason || text, parsed, state.pcState === "online" ? "ok" : "warn");
+          return;
+        }
+
+        if (topic === tp.resp) {
+          state.rxCount += 1;
+          let rttText = "—";
+          let actionLabel = `code=${parsed.code}`;
+          const reqId = parsed.req_id;
+          if (reqId && state.pending.has(reqId)) {
+            const p = state.pending.get(reqId);
+            clearTimeout(p.timer);
+            const rtt = Math.max(1, Math.round(performance.now() - p.sentAt));
+            state.lastRttMs = rtt;
+            rttText = `${rtt} ms`;
+            actionLabel = `${p.action} (${parsed.code})`;
+            state.pending.delete(reqId);
+          }
+          renderStatusStrip();
+          document.getElementById("lastResp").textContent = JSON.stringify(parsed, null, 2);
+          addLog(
+            "RX",
+            actionLabel,
+            rttText,
+            parsed.msg || JSON.stringify(parsed.data || {}),
+            parsed,
+            parsed.code === 0 ? "ok" : "err"
+          );
+        }
+      });
+    }
+
+    function disconnectBroker(silent = false) {
+      state.pending.forEach((p) => clearTimeout(p.timer));
+      state.pending.clear();
+      if (state.client) {
+        const old = state.client;
+        state.client = null;
+        try { old.end(true); } catch {}
+      }
+      state.brokerState = "idle";
+      state.pcState = "unknown";
+      renderStatusStrip();
+      updateConnButton();
+      if (!silent) {
+        addLog("SYS", "disconnect", "—", t("state.idle"), { state: "disconnected" }, "warn");
+      }
+    }
+
+    /* ==================== 6. 构造、签名并下发控制指令 ==================== */
+    function generateReqId() {
+      const rand = Math.random().toString(16).slice(2, 10);
+      return `${Date.now().toString(36)}-${rand}`;
+    }
+
+    async function sendCommand(actionOverride = null, paramsOverride = null) {
+      const errEl = document.getElementById("cmdError");
+      errEl.textContent = "";
+
+      if (!state.client || state.brokerState !== "connected") {
+        errEl.textContent = t("err.notConnected");
+        return;
+      }
+
+      let action = actionOverride;
+      if (!action) {
+        const sel = document.getElementById("selAction").value;
+        action = sel === "__custom__" ? document.getElementById("inpCustomAction").value.trim() : sel;
+      }
+      if (!action) {
+        errEl.textContent = t("err.badAction");
+        return;
+      }
+
+      let params = paramsOverride;
+      if (!params) {
+        try {
+          const raw = document.getElementById("txtParams").value.trim() || "{}";
+          params = JSON.parse(raw);
+          if (!params || typeof params !== "object" || Array.isArray(params)) {
+            throw new Error("not object");
+          }
+        } catch {
+          errEl.textContent = t("err.badJson");
+          return;
+        }
+      }
+
+      const reqId = generateReqId();
+      const ts = Math.floor(Date.now() / 1000);
+      const signMsg = `${reqId}\n${ts}\n${action}\n${canonicalJson(params)}`;
+      const sig = await hmacSha256Hex(state.cfg.secret, signMsg);
+      const payload = { req_id: reqId, ts, action, params, sig };
+
+      const sentAt = performance.now();
+      const timer = setTimeout(() => {
+        if (state.pending.has(reqId)) {
+          state.pending.delete(reqId);
+          addLog("SYS", `${action} timeout`, ">8s", t("err.timeout"), { req_id: reqId, action }, "err");
+        }
+      }, 8000);
+      state.pending.set(reqId, { sentAt, action, timer });
+
+      state.client.publish(topics().cmd, JSON.stringify(payload), { qos: 1 });
+      state.txCount += 1;
+      renderStatusStrip();
+      addLog("TX", action, "—", canonicalJson(params), payload, "ok");
+    }
+
+    /* ==================== 7. 配置弹窗与二次确认 ==================== */
+    function openConfigModal() {
+      document.getElementById("cfgUrl").value = state.cfg.url;
+      document.getElementById("cfgPrefix").value = state.cfg.prefix;
+      document.getElementById("cfgDevice").value = state.cfg.deviceId;
+      document.getElementById("cfgUser").value = state.cfg.username;
+      document.getElementById("cfgPass").value = state.cfg.password;
+      document.getElementById("cfgSecret").value = state.cfg.secret;
+      document.getElementById("cfgToken").value = "";
+      document.getElementById("cfgError").textContent = "";
+      document.getElementById("cfgModal").classList.add("open");
+    }
+
+    function closeConfigModal() {
+      document.getElementById("cfgModal").classList.remove("open");
+    }
+
+    function openConfirm(msg, onConfirm) {
+      document.getElementById("confirmMsg").textContent = msg;
+      state.confirmAction = onConfirm;
+      document.getElementById("confirmModal").classList.add("open");
+      document.getElementById("btnConfirmCancel").focus();
+    }
+
+    function closeConfirm() {
+      document.getElementById("confirmModal").classList.remove("open");
+      state.confirmAction = null;
+    }
+
+    /* ==================== 8. 事件绑定与切回前台保活 ==================== */
+    document.getElementById("langSelect").addEventListener("change", (e) => {
+      currentLang = e.target.value;
+      localStorage.setItem(STORAGE_KEY_LANG, currentLang);
+      applyI18n();
+    });
+
+    document.getElementById("btnToggleConn").addEventListener("click", () => {
+      if (state.brokerState === "idle") {
+        connectBroker();
+      } else {
+        disconnectBroker(false);
+      }
+    });
+
+    document.getElementById("btnOpenCfg").addEventListener("click", openConfigModal);
+    document.getElementById("btnCloseCfg").addEventListener("click", closeConfigModal);
+    document.getElementById("btnCancelCfg").addEventListener("click", closeConfigModal);
+
+    document.getElementById("btnSaveCfg").addEventListener("click", () => {
+      const next = {
+        url: document.getElementById("cfgUrl").value.trim(),
+        prefix: document.getElementById("cfgPrefix").value.trim() || "ctrl",
+        deviceId: document.getElementById("cfgDevice").value.trim() || "pc01",
+        username: document.getElementById("cfgUser").value.trim(),
+        password: document.getElementById("cfgPass").value,
+        secret: document.getElementById("cfgSecret").value.trim()
+      };
+      if (!isCfgValid(next)) {
+        document.getElementById("cfgError").textContent = t("err.cfgIncomplete");
+        return;
+      }
+      state.cfg = next;
+      localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(next));
+      closeConfigModal();
+      connectBroker();
+    });
+
+    document.getElementById("btnExportToken").addEventListener("click", () => {
+      const obj = {
+        url: document.getElementById("cfgUrl").value.trim(),
+        prefix: document.getElementById("cfgPrefix").value.trim() || "ctrl",
+        deviceId: document.getElementById("cfgDevice").value.trim() || "pc01",
+        username: document.getElementById("cfgUser").value.trim(),
+        password: document.getElementById("cfgPass").value,
+        secret: document.getElementById("cfgSecret").value.trim()
+      };
+      const bytes = new TextEncoder().encode(JSON.stringify(obj));
+      let bin = "";
+      bytes.forEach((b) => { bin += String.fromCharCode(b); });
+      const token = btoa(bin);
+      document.getElementById("cfgToken").value = token;
+      if (navigator.clipboard) navigator.clipboard.writeText(token).catch(() => {});
+    });
+
+    document.getElementById("btnImportToken").addEventListener("click", () => {
+      const raw = document.getElementById("cfgToken").value.trim();
+      try {
+        const bin = atob(raw);
+        const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        const obj = JSON.parse(new TextDecoder().decode(bytes));
+        document.getElementById("cfgUrl").value = obj.url || "";
+        document.getElementById("cfgPrefix").value = obj.prefix || "ctrl";
+        document.getElementById("cfgDevice").value = obj.deviceId || "pc01";
+        document.getElementById("cfgUser").value = obj.username || "";
+        document.getElementById("cfgPass").value = obj.password || "";
+        document.getElementById("cfgSecret").value = obj.secret || "";
+        document.getElementById("cfgError").textContent = "";
+      } catch {
+        document.getElementById("cfgError").textContent = t("err.badToken");
+      }
+    });
+
+    document.getElementById("btnResetCfg").addEventListener("click", () => {
+      openConfirm(t("confirm.resetCfg"), () => {
+        localStorage.removeItem(STORAGE_KEY_CFG);
+        state.cfg = loadCfg();
+        disconnectBroker(true);
+        closeConfigModal();
+        renderStatusStrip();
+      });
+    });
+
+    document.getElementById("selAction").addEventListener("change", (e) => {
+      const val = e.target.value;
+      const customInp = document.getElementById("inpCustomAction");
+      if (val === "__custom__") {
+        customInp.style.display = "block";
+        customInp.focus();
+      } else {
+        customInp.style.display = "none";
+        document.getElementById("txtParams").value = JSON.stringify(PRESET_PARAMS[val] || {}, null, 2);
+      }
+    });
+
+    document.getElementById("btnFormatJson").addEventListener("click", () => {
+      const el = document.getElementById("txtParams");
+      try {
+        el.value = JSON.stringify(JSON.parse(el.value || "{}"), null, 2);
+        document.getElementById("cmdError").textContent = "";
+      } catch {
+        document.getElementById("cmdError").textContent = t("err.badJson");
+      }
+    });
+
+    document.getElementById("btnSendCmd").addEventListener("click", () => sendCommand());
+    document.getElementById("btnQuickPing").addEventListener("click", () => sendCommand("ping", { note: "quick-ping" }));
+    document.getElementById("btnQuickSys").addEventListener("click", () => sendCommand("sys_info", {}));
+
+    document.getElementById("selLogFilter").addEventListener("change", renderLogs);
+    document.getElementById("btnClearLogs").addEventListener("click", () => {
+      openConfirm(t("confirm.clearLogs"), () => {
+        state.logs = [];
+        state.selectedLogId = null;
+        document.getElementById("detailTitle").textContent = "—";
+        document.getElementById("detailCode").textContent = "—";
+        renderLogs();
+      });
+    });
+
+    document.getElementById("btnCopyDetail").addEventListener("click", (e) => {
+      const text = document.getElementById("detailCode").textContent;
+      if (!text || text === "—") return;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(() => {
+          e.target.textContent = t("btn.copied");
+          setTimeout(() => { e.target.textContent = t("btn.copy"); }, 1200);
+        }).catch(() => {});
+      }
+    });
+
+    document.getElementById("btnConfirmCancel").addEventListener("click", closeConfirm);
+    document.getElementById("btnConfirmOk").addEventListener("click", () => {
+      const fn = state.confirmAction;
+      closeConfirm();
+      if (fn) fn();
+    });
+
+    // 手机切回浏览器前台或网络恢复时自动重连
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && isCfgValid(state.cfg)) {
+        if (!state.client || !state.client.connected) {
+          connectBroker();
+        }
+      }
+    });
+    window.addEventListener("online", () => {
+      if (isCfgValid(state.cfg) && (!state.client || !state.client.connected)) {
+        connectBroker();
+      }
+    });
+
+    /* ==================== 9. 启动初始化 ==================== */
+    document.getElementById("txtParams").value = JSON.stringify(PRESET_PARAMS.ping, null, 2);
+    applyI18n();
+    renderLogs();
+    if (isCfgValid(state.cfg)) {
+      connectBroker();
+    } else {
+      openConfigModal();
+    }
+  </script>
+</body>
+</html>
