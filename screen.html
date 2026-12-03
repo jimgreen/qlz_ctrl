@@ -956,6 +956,20 @@
 
   <div class="toast-bar" id="toastBar"></div>
   <div class="immersive-float-tools">
+    <button id="btnImmersiveSidebar" class="immersive-exit-btn" type="button" data-i18n-title="sidebar.toggle" title="显示/隐藏历史栏" aria-label="Toggle Sidebar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+        <line x1="9" y1="3" x2="9" y2="21"></line>
+      </svg>
+    </button>
+    <button id="btnImmersiveToggleView" class="immersive-exit-btn" type="button" data-i18n-title="btn.switchView" title="切换日志/结果" aria-label="Switch View">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="17 1 21 5 17 9"></polyline>
+        <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+        <polyline points="7 23 3 19 7 15"></polyline>
+        <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+      </svg>
+    </button>
     <button id="btnImmersiveQr" class="immersive-exit-btn" type="button" data-i18n-title="btn.shareQr" title="扫码打开 / 下载大屏" aria-label="QR Code">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="3" width="7" height="7" rx="1"></rect>
@@ -1126,10 +1140,10 @@
         "confirm.deleteFiltered": "仅删除本屏本地筛选出的 {n} 条历史？（不影响手机与后台）",
         "confirm.clearLocal": "清空本屏本地全部历史与报告缓存？（不影响手机、其他屏及电脑后台）",
         "confirm.resetBind": "清除本屏绑定配置？",
-        "btn.followLive": "自动跟随最新结果", "btn.shareQr": "扫码打开 / 下载大屏", "btn.fullscreen": "全屏", "btn.exitFullscreen": "退出全屏",
+        "btn.followLive": "自动跟随最新结果", "btn.shareQr": "扫码打开 / 下载大屏", "btn.switchView": "切换日志/结果", "btn.fullscreen": "全屏", "btn.exitFullscreen": "退出全屏",
         "btn.downloadScreen": "下载离线 screen.html", "modal.qrTitle": "扫码打开大屏（自动全屏）",
         "label.qrBaseUrl": "大屏访问基址 (HTTPS)", "label.qrFullUrl": "扫码直达链接",
-        "err.qrLib": "二维码库未加载", "tip.tapFullscreen": "已进入满屏，轻触任意处切换系统全屏",
+        "err.qrLib": "二维码库未加载", "tip.tapFullscreen": "已进入满屏，轻触任意处切换系统全屏", "tip.syncedCount": "已同步 {n} 条历史",
         "btn.resultFullscreen": "结果全屏", "btn.connect": "连接", "btn.disconnect": "断开", "btn.bindCfg": "绑定配置",
         "btn.view": "查看", "btn.viewSource": "原文", "btn.viewRender": "网页", "btn.open": "新窗口",
         "btn.download": "下载", "btn.fetch": "拉取", "btn.copy": "复制", "btn.copied": "已复制",
@@ -1168,10 +1182,10 @@
         "confirm.deleteFiltered": "Delete {n} filtered entries from this screen's local cache only?",
         "confirm.clearLocal": "Clear all local history on this screen? (Phone, other screens & PC unaffected)",
         "confirm.resetBind": "Clear binding config on this screen?",
-        "btn.followLive": "Auto-follow latest", "btn.shareQr": "QR Code / Download Screen", "btn.fullscreen": "Fullscreen", "btn.exitFullscreen": "Exit Fullscreen",
+        "btn.followLive": "Auto-follow latest", "btn.shareQr": "QR Code / Download Screen", "btn.switchView": "Switch Logs/Result", "btn.fullscreen": "Fullscreen", "btn.exitFullscreen": "Exit Fullscreen",
         "btn.downloadScreen": "Download Offline screen.html", "modal.qrTitle": "Scan to Open Screen (Fullscreen)",
         "label.qrBaseUrl": "Screen Base URL (HTTPS)", "label.qrFullUrl": "Direct Scan URL",
-        "err.qrLib": "QR library not loaded", "tip.tapFullscreen": "Fullscreen active; tap anywhere for native fullscreen",
+        "err.qrLib": "QR library not loaded", "tip.tapFullscreen": "Fullscreen active; tap anywhere for native fullscreen", "tip.syncedCount": "Synced {n} items",
         "btn.resultFullscreen": "Fullscreen Result", "btn.connect": "Connect", "btn.disconnect": "Disconnect", "btn.bindCfg": "Binding Config",
         "btn.view": "View", "btn.viewSource": "Source", "btn.viewRender": "Render", "btn.open": "New Tab",
         "btn.download": "Download", "btn.fetch": "Fetch", "btn.copy": "Copy", "btn.copied": "Copied",
@@ -1210,10 +1224,10 @@
         "confirm.deleteFiltered": "Удалить {n} записей только из кэша этого экрана?",
         "confirm.clearLocal": "Очистить локальную историю этого экрана? (Телефон и ПК не затронуты)",
         "confirm.resetBind": "Сбросить привязку экрана?",
-        "btn.followLive": "Следовать за новым", "btn.shareQr": "QR-код / Скачать экран", "btn.fullscreen": "Полный экран", "btn.exitFullscreen": "Выйти",
+        "btn.followLive": "Следовать за новым", "btn.shareQr": "QR-код / Скачать экран", "btn.switchView": "Журнал / Отчёт", "btn.fullscreen": "Полный экран", "btn.exitFullscreen": "Выйти",
         "btn.downloadScreen": "Скачать оффлайн screen.html", "modal.qrTitle": "QR-код экрана (Полный экран)",
         "label.qrBaseUrl": "Базовый URL (HTTPS)", "label.qrFullUrl": "Прямая ссылка QR",
-        "err.qrLib": "Библиотека QR не загружена", "tip.tapFullscreen": "Полноэкранный режим активен",
+        "err.qrLib": "Библиотека QR не загружена", "tip.tapFullscreen": "Полноэкранный режим активен", "tip.syncedCount": "Синхр.: {n}",
         "btn.resultFullscreen": "Отчёт на весь экран", "btn.connect": "Подкл.", "btn.disconnect": "Откл.", "btn.bindCfg": "Привязка",
         "btn.view": "Открыть", "btn.viewSource": "Текст", "btn.viewRender": "Страница", "btn.open": "Вкладка",
         "btn.download": "Скачать", "btn.fetch": "Загрузить", "btn.copy": "Копия", "btn.copied": "Готово",
@@ -1362,6 +1376,8 @@
         label: obj.label || obj.lb || "",
         slot: sanitizeId(obj.slot || obj.sl || "") || "",
         view: obj.view || obj.vw || "",
+        theme: obj.theme || obj.th || "",
+        lang: obj.lang || obj.lg || "",
         fs: Boolean(obj.fs)
       };
     }
@@ -1575,6 +1591,14 @@
       if (["split", "result", "log"].includes(initialHashBind.view)) {
         state.viewMode = initialHashBind.view;
         localStorage.setItem(STORAGE_KEY_VIEW, state.viewMode);
+      }
+      if (initialHashBind.theme && THEME_META_COLORS[initialHashBind.theme]) {
+        currentTheme = initialHashBind.theme;
+        localStorage.setItem(STORAGE_KEY_THEME, currentTheme);
+      }
+      if (initialHashBind.lang && I18N_DICT[initialHashBind.lang]) {
+        currentLang = initialHashBind.lang;
+        localStorage.setItem(STORAGE_KEY_LANG, currentLang);
       }
     } else if (urlClientId && urlClientId !== state.cfg.targetClientId) {
       state.cfg.targetClientId = urlClientId;
@@ -2181,7 +2205,7 @@
               act.append(bV, bD);
             } else {
               const bF = document.createElement("button"); bF.className = "btn btn-sm btn-primary"; bF.textContent = t("btn.fetch");
-              bF.addEventListener("click", () => requestScreenFile(f.file_id, m.id));
+              bF.addEventListener("click", () => requestScreenFile(f.file_id, { msgId: m.id, fallbackText: m.text || "", title: m.promptText || f.filename }));
               act.appendChild(bF);
             }
           }
@@ -2388,20 +2412,21 @@
         size: merged.length, sha256: actualSha, blob, savedAt: Date.now()
       });
 
-      if (msg) {
-        msg.file = {
+      const pend = isPrivateScreenFile ? state.pendingReqs.get(pkt.req_id) : null;
+      const targetMsg = (pend && pend.msgId ? state.messages.find((m) => m.id === pend.msgId) : null) || msg;
+      if (targetMsg) {
+        targetMsg.file = {
           file_id: fileId, filename: bufObj.filename, mime: bufObj.mime, format: bufObj.format,
           size: merged.length, sha256: actualSha, receiving: false, cached: true
         };
-        flushPutMsg(msg);
-        patchMessageRow(msg, false);
-        if (msg.pendingAutoOpen && state.followLive) {
-          msg.pendingAutoOpen = false;
-          await loadResultForMessage(msg, false);
+        flushPutMsg(targetMsg);
+        patchMessageRow(targetMsg, false);
+        if ((targetMsg.pendingAutoOpen && state.followLive) || isPrivateScreenFile) {
+          targetMsg.pendingAutoOpen = false;
+          await loadResultForMessage(targetMsg, isPrivateScreenFile);
         }
       } else if (isPrivateScreenFile) {
         // 本屏主动拉取的历史文件：只在本屏打开，绝不影响其他屏和手机
-        const pend = state.pendingReqs.get(pkt.req_id);
         await loadResultByFileId(fileId, pend?.fallbackText || "", pend?.title || "");
       }
       renderHistorySidebar();
@@ -2454,6 +2479,33 @@
       }
     }
 
+    function reconcileStaleWorkingOnScreen(remoteItems) {
+      const stale = state.messages.filter((m) => m.role === "pc" && m.status === "working");
+      if (stale.length === 0) return false;
+      let changed = false;
+      const now = Date.now();
+      for (const m of stale) {
+        const matched = m.reqId ? remoteItems.find((r) => r.req_id === m.reqId) : null;
+        if (matched) {
+          m.status = matched.status === "ok" ? "done" : "error";
+          m.percent = 100; m.collapsed = true;
+          m.text = matched.reply_text || m.text || "ok";
+          if (matched.file_id && !m.file) {
+            m.file = { file_id: matched.file_id, filename: matched.filename || "report.html", format: (matched.filename || "html").split(".").pop(), receiving: false, cached: false };
+          }
+          flushPutMsg(m);
+          changed = true;
+        } else if (now - (m.createdAt || 0) > 120 * 1000) {
+          m.status = "cancelled"; m.collapsed = true;
+          m.text = m.text || t("prog.cancelled");
+          flushPutMsg(m);
+          changed = true;
+        }
+      }
+      if (changed) renderChatFeed(false);
+      return changed;
+    }
+
     async function handlePrivateScreenResp(pkt) {
       const pend = state.pendingReqs.get(pkt.req_id);
       if (pend) state.pendingReqs.delete(pkt.req_id);
@@ -2463,8 +2515,33 @@
       }
       if (pend && pend.kind === "history_list" && pkt.data && Array.isArray(pkt.data.items)) {
         state.remoteHistory = pkt.data.items;
+        reconcileStaleWorkingOnScreen(pkt.data.items);
         renderHistorySidebar();
-        showToast(`${pkt.data.items.length}`, 1500, "ok");
+        showToast(t("tip.syncedCount").replace("{n}", String(pkt.data.items.length)), 1800, "ok");
+
+        // 新屏幕首次连接为空白时，自动加载最近一条已完成结果（有附件自动拉取呈现），告别大屏空白
+        if (!state.currentResult && pkt.data.items.length > 0) {
+          const latestOk = pkt.data.items.find((r) => normalizeTaskStatus(r.status || "ok") === "done") || pkt.data.items[0];
+          if (latestOk) {
+            const ps = splitPromptSteers(latestOk.user_text || "—", null);
+            state.activeSidebarKey = latestOk.req_id || "";
+            renderHistorySidebar();
+            if (latestOk.file_id) {
+              const cachedOk = await loadResultByFileId(latestOk.file_id, latestOk.reply_text || "", ps.main);
+              if (!cachedOk) {
+                requestScreenFile(latestOk.file_id, { fallbackText: latestOk.reply_text || "", title: ps.main });
+              }
+            } else {
+              const embed = extractEmbeddedHtml(latestOk.reply_text || "");
+              state.currentResult = {
+                reqId: latestOk.req_id || "", title: ps.main, text: latestOk.reply_text || "",
+                embeddedHtml: embed, showSource: false, fileMeta: null, fileRecord: null
+              };
+              await renderResultPane(state.currentResult);
+              updateBadges();
+            }
+          }
+        }
       }
     }
 
@@ -2495,9 +2572,16 @@
       if (reqId) state.pendingReqs.set(reqId, { kind: "history_list" });
     }
 
-    async function requestScreenFile(fileId, fallbackText = "", title = "") {
+    async function requestScreenFile(fileId, opts = {}) {
       const reqId = await sendReadOnlyScreenRequest("history_fetch_file", { file_id: fileId });
-      if (reqId) state.pendingReqs.set(reqId, { kind: "fetch_file", fallbackText, title });
+      if (reqId) {
+        state.pendingReqs.set(reqId, {
+          kind: "fetch_file",
+          msgId: opts.msgId || null,
+          fallbackText: opts.fallbackText || "",
+          title: opts.title || ""
+        });
+      }
     }
 
     function connectBroker() {
@@ -2722,13 +2806,13 @@
       renderHistorySidebar();
       if (item.msg) {
         if (item.msg.file && item.msg.file.file_id && !item.msg.file.cached && !item.msg.file.receiving) {
-          requestScreenFile(item.msg.file.file_id, item.msg.text || "", item.prompt);
+          requestScreenFile(item.msg.file.file_id, { msgId: item.msg.id, fallbackText: item.msg.text || "", title: item.prompt });
         } else {
           await loadResultForMessage(item.msg, true);
         }
       } else if (item.file && item.file.file_id) {
         const ok = await loadResultByFileId(item.file.file_id, item.remote?.reply_text || "", item.prompt);
-        if (!ok) requestScreenFile(item.file.file_id, item.remote?.reply_text || "", item.prompt);
+        if (!ok) requestScreenFile(item.file.file_id, { fallbackText: item.remote?.reply_text || "", title: item.prompt });
       } else if (item.remote) {
         const embed = extractEmbeddedHtml(item.remote.reply_text || "");
         state.currentResult = {
@@ -2815,18 +2899,44 @@
       listEl.appendChild(frag);
     }
 
-    /* ==================== 9. 侧栏、分栏拖拽与弹窗事件 ==================== */
-    const sbState = { open: window.innerWidth >= 1200, mode: "docked", width: 268 };
+    /* ==================== 9. 侧栏、分栏持久化与弹窗事件 ==================== */
+    const STORAGE_KEY_SB_OPEN = `rc_screen_sb_open_v1_${activeSlot}`;
+    const STORAGE_KEY_SB_MODE = `rc_screen_sb_mode_v1_${activeSlot}`;
+    const STORAGE_KEY_SB_W = `rc_screen_sb_w_v1_${activeSlot}`;
+    const STORAGE_KEY_SPLIT_W = `rc_screen_split_w_v1_${activeSlot}`;
+
+    const sbState = {
+      open: (() => {
+        const s = localStorage.getItem(STORAGE_KEY_SB_OPEN);
+        if (s === "1") return true;
+        if (s === "0") return false;
+        return window.innerWidth >= 1200;
+      })(),
+      mode: localStorage.getItem(STORAGE_KEY_SB_MODE) === "floating" ? "floating" : "docked",
+      width: (() => {
+        const w = parseInt(localStorage.getItem(STORAGE_KEY_SB_W) || "", 10);
+        return Number.isFinite(w) && w >= 196 && w <= 420 ? w : 268;
+      })(),
+      splitPct: (() => {
+        const p = parseFloat(localStorage.getItem(STORAGE_KEY_SPLIT_W) || "");
+        return Number.isFinite(p) && p >= 24 && p <= 68 ? p : 40;
+      })()
+    };
     function isSidebarFloatingEffective() { return sbState.mode === "floating" || window.innerWidth < 860; }
     function applySidebarLayout() {
       const shell = document.getElementById("bodyShell");
       document.documentElement.style.setProperty("--sidebar-w", `${sbState.width}px`);
+      document.documentElement.style.setProperty("--split-log-w", `${sbState.splitPct}%`);
       shell.classList.toggle("sb-hidden", !sbState.open);
       shell.classList.toggle("sb-floating", isSidebarFloatingEffective());
       document.getElementById("btnToggleSidebar").classList.toggle("is-active", sbState.open);
       document.getElementById("btnSidebarMode").classList.toggle("is-active", sbState.mode === "docked");
     }
-    function setSidebarOpen(next) { sbState.open = Boolean(next); applySidebarLayout(); }
+    function setSidebarOpen(next) {
+      sbState.open = Boolean(next);
+      localStorage.setItem(STORAGE_KEY_SB_OPEN, sbState.open ? "1" : "0");
+      applySidebarLayout();
+    }
 
     function openConfirm(msg, onOk) {
       document.getElementById("confirmMsg").textContent = msg;
@@ -2875,6 +2985,8 @@
         pw: state.cfg.password,
         rs: state.cfg.readSecret || "",
         vw: state.viewMode || "result",
+        th: currentTheme,
+        lg: currentLang,
         fs: autoFs ? 1 : 0
       };
       if (state.cfg.label) compact.lb = state.cfg.label;
@@ -2974,12 +3086,23 @@
         readSecret: state.cfg.readSecret || "",
         label: state.cfg.label || "",
         view: state.viewMode || "result",
+        theme: currentTheme,
+        lang: currentLang,
         fs: 1
       };
-      const injectScript = `<script>window.__PREBOUND_SCREEN__=${JSON.stringify(prebound).replace(/</g, "\\u003c")};<` + `/script>`;
+      const injectScript = `<script data-prebound="1">window.__PREBOUND_SCREEN__=${JSON.stringify(prebound).replace(/</g, "\\u003c")};<` + `/script>`;
       const docClone = document.documentElement.cloneNode(true);
-      docClone.querySelectorAll(".modal-mask.open").forEach((el) => el.classList.remove("open"));
+      docClone.querySelectorAll("script[data-prebound]").forEach((s) => s.remove());
+      docClone.querySelectorAll(".modal-mask.open, .prefs-popover.open, .action-menu-wrap.open, .ctx-menu.open").forEach((el) => el.classList.remove("open"));
+      docClone.querySelectorAll(".toast-bar.show").forEach((el) => { el.classList.remove("show"); el.textContent = ""; });
       docClone.querySelector("body")?.classList.remove("is-immersive-fs");
+      ["chatFeed", "sbList", "qrCanvasWrap"].forEach((id) => {
+        const el = docClone.querySelector(`#${id}`);
+        if (el) el.innerHTML = "";
+      });
+      const vp = docClone.querySelector("#resultViewport");
+      if (vp) vp.innerHTML = `<div class="result-empty">—</div>`;
+      docClone.querySelectorAll("input").forEach((inp) => inp.removeAttribute("value"));
       const rawHtml = "<!DOCTYPE html>\n" + docClone.outerHTML.replace("<head>", "<head>\n  " + injectScript);
       const fname = `screen_${sanitizeId(state.cfg.targetClientId) || "bound"}.html`;
       downloadBlob(new Blob([rawHtml], { type: "text/html; charset=utf-8" }), fname);
@@ -3074,7 +3197,11 @@
       document.getElementById("btnToggleSidebar").addEventListener("click", () => setSidebarOpen(!sbState.open));
       document.getElementById("btnSidebarClose").addEventListener("click", () => setSidebarOpen(false));
       document.getElementById("sidebarBackdrop").addEventListener("click", () => setSidebarOpen(false));
-      document.getElementById("btnSidebarMode").addEventListener("click", () => { sbState.mode = sbState.mode === "docked" ? "floating" : "docked"; applySidebarLayout(); });
+      document.getElementById("btnSidebarMode").addEventListener("click", () => {
+        sbState.mode = sbState.mode === "docked" ? "floating" : "docked";
+        localStorage.setItem(STORAGE_KEY_SB_MODE, sbState.mode);
+        applySidebarLayout();
+      });
       document.getElementById("btnSidebarSync").addEventListener("click", requestScreenHistory);
       document.getElementById("btnSyncRemote").addEventListener("click", () => { setActionMenuOpen(false); requestScreenHistory(); });
 
@@ -3128,6 +3255,15 @@
       document.getElementById("themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
       document.getElementById("langSelect").addEventListener("change", (e) => { currentLang = e.target.value; localStorage.setItem(STORAGE_KEY_LANG, currentLang); applyI18n(); });
       document.getElementById("btnShareQr").addEventListener("click", openQrModal);
+      document.getElementById("btnImmersiveSidebar").addEventListener("click", () => setSidebarOpen(!sbState.open));
+      document.getElementById("btnImmersiveToggleView").addEventListener("click", () => {
+        if (window.innerWidth <= 900) {
+          setViewMode(state.viewMode === "log" ? "result" : "log");
+        } else {
+          const order = ["split", "result", "log"];
+          setViewMode(order[(order.indexOf(state.viewMode) + 1) % order.length]);
+        }
+      });
       document.getElementById("btnImmersiveQr").addEventListener("click", openQrModal);
       document.getElementById("btnCloseQr").addEventListener("click", closeQrModal);
       document.getElementById("btnDoneQr").addEventListener("click", closeQrModal);
@@ -3246,9 +3382,13 @@
       let sbDrag = false, sbStartX = 0, sbStartW = sbState.width;
       sbRes.addEventListener("pointerdown", (e) => { sbDrag = true; sbStartX = e.clientX; sbStartW = sbState.width; sbRes.setPointerCapture(e.pointerId); sbRes.classList.add("is-dragging"); document.body.classList.add("is-resizing-col"); e.preventDefault(); });
       sbRes.addEventListener("pointermove", (e) => { if (!sbDrag) return; sbState.width = Math.max(196, Math.min(420, Math.round(sbStartW + (e.clientX - sbStartX)))); document.documentElement.style.setProperty("--sidebar-w", `${sbState.width}px`); });
-      const endSb = () => { if (!sbDrag) return; sbDrag = false; sbRes.classList.remove("is-dragging"); document.body.classList.remove("is-resizing-col"); };
+      const endSb = () => {
+        if (!sbDrag) return;
+        sbDrag = false; sbRes.classList.remove("is-dragging"); document.body.classList.remove("is-resizing-col");
+        localStorage.setItem(STORAGE_KEY_SB_W, String(sbState.width));
+      };
       sbRes.addEventListener("pointerup", endSb); sbRes.addEventListener("pointercancel", endSb);
-      sbRes.addEventListener("dblclick", () => { sbState.width = 268; applySidebarLayout(); });
+      sbRes.addEventListener("dblclick", () => { sbState.width = 268; localStorage.setItem(STORAGE_KEY_SB_W, "268"); applySidebarLayout(); });
 
       const spRes = document.getElementById("splitResizer");
       let spDrag = false;
@@ -3256,12 +3396,16 @@
       spRes.addEventListener("pointermove", (e) => {
         if (!spDrag) return;
         const rect = document.getElementById("mainStage").getBoundingClientRect();
-        const pct = Math.max(24, Math.min(68, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
-        document.documentElement.style.setProperty("--split-log-w", `${pct.toFixed(1)}%`);
+        sbState.splitPct = Math.round(Math.max(24, Math.min(68, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100)) * 10) / 10;
+        document.documentElement.style.setProperty("--split-log-w", `${sbState.splitPct}%`);
       });
-      const endSp = () => { if (!spDrag) return; spDrag = false; spRes.classList.remove("is-dragging"); document.body.classList.remove("is-resizing-col"); };
+      const endSp = () => {
+        if (!spDrag) return;
+        spDrag = false; spRes.classList.remove("is-dragging"); document.body.classList.remove("is-resizing-col");
+        localStorage.setItem(STORAGE_KEY_SPLIT_W, String(sbState.splitPct));
+      };
       spRes.addEventListener("pointerup", endSp); spRes.addEventListener("pointercancel", endSp);
-      spRes.addEventListener("dblclick", () => document.documentElement.style.setProperty("--split-log-w", "40%"));
+      spRes.addEventListener("dblclick", () => { sbState.splitPct = 40; localStorage.setItem(STORAGE_KEY_SPLIT_W, "40"); document.documentElement.style.setProperty("--split-log-w", "40%"); });
 
       window.addEventListener("resize", () => { applySidebarLayout(); setViewMode(state.viewMode); });
       document.addEventListener("visibilitychange", () => {
@@ -3272,17 +3416,19 @@
       });
     }
 
-    async function reloadBindingStorage() {
+    async function reloadBindingStorage(skipRender = false) {
       await localDb.initForBinding(state.cfg.deviceId, state.cfg.targetClientId, activeSlot);
       state.messages = await localDb.getAllMsgs();
       state.remoteHistory = [];
       state.currentResult = null;
       state.activeSidebarKey = "";
-      renderStatusStrip();
-      renderChatFeed(true);
+      if (!skipRender) {
+        renderStatusStrip();
+        renderChatFeed(true);
+      }
       const lastDone = state.messages.slice().reverse().find((m) => m.role === "pc" && m.status === "done");
       if (lastDone) await loadResultForMessage(lastDone, false);
-      else await renderResultPane(null);
+      else if (!skipRender) await renderResultPane(null);
     }
 
     (async function boot() {
@@ -3291,8 +3437,9 @@
       if (requestAutoFullscreen) sbState.open = false;
       applySidebarLayout();
       setViewMode(state.viewMode);
-      await reloadBindingStorage();
+      await reloadBindingStorage(true);
       applyI18n();
+      scrollFeedBottom();
       if (isCfgValid(state.cfg)) {
         connectBroker();
         if (requestAutoFullscreen) enterImmersiveFullscreen(true);

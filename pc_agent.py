@@ -1605,7 +1605,90 @@ def parse_cli_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default="",
         help="可选：覆盖当前选定引擎的模型名称（如 deepseek-flash / deepseek-v4-pro / gemini-4-hydrogen）",
     )
+    parser.add_argument(
+        "--qr",
+        action="store_true",
+        help="生成首次免填扫码接入页 data/first_scan.html（手机直接扫码零输入接入）后退出",
+    )
+    parser.add_argument(
+        "--public-base",
+        default="https://jimgreen.github.io/qlz_ctrl/",
+        help="前端托管基址（用于 --qr 生成扫码链接）",
+    )
+    parser.add_argument(
+        "--wss-url",
+        default="",
+        help="可选：显式指定手机端 WSS 地址（默认由 broker_host 推导 wss://<host>:8084/mqtt）",
+    )
     return parser.parse_args(argv)
+
+
+def export_onboarding_qr_html(
+    cfg: Dict[str, Any],
+    out_path: Path,
+    *,
+    public_base: str = "https://jimgreen.github.io/qlz_ctrl/",
+    wss_url: str = "",
+) -> Path:
+    """根据电脑端 config.json 生成本地首次免填扫码页（纯本地前端渲染 QR，不外发任何凭证）。"""
+    resolved_wss = wss_url.strip() or f"wss://{cfg['broker_host']}:8084{cfg.get('ws_path') or '/mqtt'}"
+    engine = normalize_engine_name(cfg.get("llm", {}).get("engine")) or "deepseek"
+    if engine not in {"deepseek", "antigravity"}:
+        engine = "deepseek"
+    payload = {
+        "u": resolved_wss,
+        "p": cfg.get("topic_prefix") or "ctrl",
+        "d": cfg.get("device_id") or "pc01",
+        "un": cfg.get("username") or "",
+        "pw": cfg.get("password") or "",
+        "s": cfg.get("app_secret") or "",
+        "th": "precision-dark",
+        "lg": "zh-CN",
+        "eg": engine,
+        "fm": "html",
+    }
+    token = base64.b64encode(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).decode("ascii")
+    base_dir = public_base.rstrip("/") + "/"
+    scan_url = f"{base_dir}index.html#cfg={token}"
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    html_text = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Qinling MCP First-Time Scan</title>
+  <script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';document.head.appendChild(s);"></script>
+  <style>
+    body {{ margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:#0B0F19; color:#F8FAFC; font-family:system-ui,sans-serif; }}
+    .card {{ display:flex; flex-direction:column; align-items:center; gap:14px; padding:24px 28px; background:#111827; border:1px solid rgba(255,255,255,.14); border-radius:14px; max-width:92vw; }}
+    h1 {{ margin:0; font-size:16px; }}
+    .qr {{ padding:14px; background:#FFF; border-radius:10px; line-height:0; }}
+    .qr svg {{ width:300px; height:300px; display:block; }}
+    .meta {{ font-family:monospace; font-size:12px; color:#94A3B8; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>秦岭 MCP 首次免填扫码接入（自动分配独立 Client ID）</h1>
+    <div class="qr" id="qr"></div>
+    <div class="meta">Device: {cfg.get('device_id', 'pc01')} · Engine: {engine}</div>
+  </div>
+  <script>
+    const url = {json.dumps(scan_url)};
+    window.addEventListener("load", () => {{
+      const el = document.getElementById("qr");
+      if (typeof window.qrcode === "function") {{
+        const q = window.qrcode(0, "L"); q.addData(url); q.make();
+        el.innerHTML = q.createSvgTag({{ cellSize: 4, margin: 2, scalable: true }});
+      }}
+    }});
+  </script>
+</body>
+</html>
+"""
+    out_path.write_text(html_text, encoding="utf-8")
+    return out_path
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1622,6 +1705,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     base_dir = Path(__file__).resolve().parent
+    if cli_args.qr:
+        qr_path = export_onboarding_qr_html(
+            cfg,
+            base_dir / "data" / "first_scan.html",
+            public_base=cli_args.public_base,
+            wss_url=cli_args.wss_url,
+        )
+        LOGGER.info("已生成首次免填扫码配对页: %s", qr_path)
+        return 0
     safe_dev = re.sub(r"[^A-Za-z0-9_-]+", "_", cfg["device_id"]) or "pc01"
     inst_lock = SingleInstanceLock(base_dir / "data" / f"pc_agent_{safe_dev}.lock")
     if not inst_lock.acquire():

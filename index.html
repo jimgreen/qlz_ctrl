@@ -2338,6 +2338,10 @@
     .modal-qr-half .qr-canvas-wrap svg { width: clamp(200px, min(35vh, 35vw), 350px); height: clamp(200px, min(35vh, 35vw), 350px); }
     .qr-cid-pill { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
     .qr-countdown { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
+    .cfg-advanced { border: var(--border); border-radius: 8px; padding: 6px 9px; background: var(--bg-canvas); }
+    .cfg-advanced summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text-secondary); user-select: none; }
+    .cfg-advanced[open] summary { margin-bottom: 8px; color: var(--text-primary); }
+    .cfg-advanced-body { display: flex; flex-direction: column; gap: 8px; }
 
     .hist-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .hist-toolbar .ctrl-input { flex: 1; min-width: 140px; }
@@ -2831,17 +2835,11 @@
       </div>
       <div class="modal-body">
         <div class="field">
-          <label for="cfgUrl">WSS URL</label>
-          <input id="cfgUrl" class="ctrl-input mono" type="text" placeholder="wss://xxxx.emqxsl.cn:8084/mqtt" />
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label for="cfgPrefix">Topic Prefix</label>
-            <input id="cfgPrefix" class="ctrl-input mono" type="text" placeholder="ctrl" />
-          </div>
-          <div class="field">
-            <label for="cfgDevice">Device ID</label>
-            <input id="cfgDevice" class="ctrl-input mono" type="text" placeholder="pc01" />
+          <label for="cfgToken" data-i18n="label.quickImport">配置口令 (Base64)</label>
+          <div class="row-gap">
+            <input id="cfgToken" class="ctrl-input mono" style="flex:1;" type="text" data-i18n-placeholder="ph.token" placeholder="粘贴或导出" />
+            <button id="btnImportToken" class="btn btn-primary" type="button" data-i18n="btn.import">导入</button>
+            <button id="btnExportToken" class="btn" type="button" data-i18n="btn.export">导出</button>
           </div>
         </div>
         <div class="field">
@@ -2851,28 +2849,39 @@
             <button id="btnGenClientId" class="btn" type="button" data-i18n="btn.newClientId">换新 ID</button>
           </div>
         </div>
-        <div class="grid-2">
-          <div class="field">
-            <label for="cfgUser" data-i18n="label.username">用户名</label>
-            <input id="cfgUser" class="ctrl-input mono" type="text" autocomplete="username" />
+        <details class="cfg-advanced" id="cfgAdvanced">
+          <summary data-i18n="cfg.manualToggle">手动配置参数</summary>
+          <div class="cfg-advanced-body">
+            <div class="field">
+              <label for="cfgUrl">WSS URL</label>
+              <input id="cfgUrl" class="ctrl-input mono" type="text" placeholder="wss://xxxx.emqxsl.cn:8084/mqtt" />
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="cfgPrefix">Topic Prefix</label>
+                <input id="cfgPrefix" class="ctrl-input mono" type="text" placeholder="ctrl" />
+              </div>
+              <div class="field">
+                <label for="cfgDevice">Device ID</label>
+                <input id="cfgDevice" class="ctrl-input mono" type="text" placeholder="pc01" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="cfgUser" data-i18n="label.username">用户名</label>
+                <input id="cfgUser" class="ctrl-input mono" type="text" autocomplete="username" />
+              </div>
+              <div class="field">
+                <label for="cfgPass" data-i18n="label.password">密码</label>
+                <input id="cfgPass" class="ctrl-input mono" type="password" autocomplete="current-password" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgSecret">APP_SECRET (HMAC-SHA256)</label>
+              <input id="cfgSecret" class="ctrl-input mono" type="password" autocomplete="off" />
+            </div>
           </div>
-          <div class="field">
-            <label for="cfgPass" data-i18n="label.password">密码</label>
-            <input id="cfgPass" class="ctrl-input mono" type="password" autocomplete="current-password" />
-          </div>
-        </div>
-        <div class="field">
-          <label for="cfgSecret">APP_SECRET (HMAC-SHA256)</label>
-          <input id="cfgSecret" class="ctrl-input mono" type="password" autocomplete="off" />
-        </div>
-        <div class="field">
-          <label for="cfgToken" data-i18n="label.quickImport">配置口令 (Base64)</label>
-          <div class="row-gap">
-            <input id="cfgToken" class="ctrl-input mono" style="flex:1;" type="text" data-i18n-placeholder="ph.token" placeholder="粘贴或导出" />
-            <button id="btnImportToken" class="btn" type="button" data-i18n="btn.import">导入</button>
-            <button id="btnExportToken" class="btn" type="button" data-i18n="btn.export">导出</button>
-          </div>
-        </div>
+        </details>
         <div class="err-text" id="cfgError"></div>
       </div>
       <div class="modal-foot modal-foot-split">
@@ -2974,8 +2983,8 @@
           <div class="field">
             <label for="qrShareMode" data-i18n="qr.mode">扫码模式</label>
             <select id="qrShareMode" class="ctrl-select">
+              <option value="screen" selected data-i18n="qr.modeScreen">只读大屏投屏 (screen.html 全屏)</option>
               <option value="mobile" data-i18n="qr.modeMobile">新手机/客户端接入 (index.html)</option>
-              <option value="screen" data-i18n="qr.modeScreen">只读大屏投屏 (screen.html 全屏)</option>
             </select>
           </div>
           <div class="field">
@@ -3168,6 +3177,7 @@
         "label.username": "用户名",
         "label.password": "密码",
         "label.quickImport": "配置口令 (Base64)",
+        "cfg.manualToggle": "手动配置参数",
         "state.idle": "未连接",
         "state.connecting": "连接中",
         "state.connected": "已连接",
@@ -3339,6 +3349,7 @@
         "label.username": "Username",
         "label.password": "Password",
         "label.quickImport": "Config Token (Base64)",
+        "cfg.manualToggle": "Manual Parameters",
         "state.idle": "Idle",
         "state.connecting": "Connecting",
         "state.connected": "Connected",
@@ -3510,6 +3521,7 @@
         "label.username": "Логин",
         "label.password": "Пароль",
         "label.quickImport": "Токен настроек (Base64)",
+        "cfg.manualToggle": "Ручные параметры",
         "state.idle": "Откл.",
         "state.connecting": "Подкл...",
         "state.connected": "В сети",
@@ -3913,8 +3925,30 @@
         deviceId: rawObj.deviceId || rawObj.d || "pc01",
         username: rawObj.username || rawObj.un || "",
         password: rawObj.password || rawObj.pw || "",
-        secret: rawObj.secret || rawObj.s || ""
+        secret: rawObj.secret || rawObj.s || "",
+        theme: rawObj.theme || rawObj.th || "",
+        lang: rawObj.lang || rawObj.lg || "",
+        engine: rawObj.engine || rawObj.eg || "",
+        outputFormat: rawObj.outputFormat || rawObj.fm || ""
       };
+    }
+
+    function applyImportedPrefs(imported) {
+      if (!imported) return;
+      if (imported.theme && THEME_META_COLORS[imported.theme]) {
+        currentTheme = imported.theme;
+        localStorage.setItem(STORAGE_KEY_THEME, currentTheme);
+      }
+      if (imported.lang && I18N_DICT[imported.lang]) {
+        currentLang = imported.lang;
+        localStorage.setItem(STORAGE_KEY_LANG, currentLang);
+      }
+      if (imported.engine === "deepseek" || imported.engine === "antigravity") {
+        localStorage.setItem(STORAGE_KEY_ENGINE, imported.engine);
+      }
+      if (["html", "pdf", "docx", "none"].includes(imported.outputFormat)) {
+        localStorage.setItem(STORAGE_KEY_FMT, imported.outputFormat);
+      }
     }
 
     function applyInitialHashCfg(baseCfg) {
@@ -3932,6 +3966,7 @@
         } catch {}
       }
       if (!imported || !imported.url) return baseCfg;
+      applyImportedPrefs(imported);
       // 严防串台：扫码导入连接配置时绝不复用来源设备的 clientId，始终保留或新生成本机独立 clientId
       const merged = {
         url: imported.url || baseCfg.url,
@@ -7091,6 +7126,8 @@
         rs: readSecret,
         sl: slot,
         vw: view,
+        th: currentTheme,
+        lg: currentLang,
         fs: autoFs ? 1 : 0
       };
       if (label) payload.lb = label;
@@ -7100,13 +7137,7 @@
       const token = btoa(bin);
       document.getElementById("scrBindToken").value = token;
 
-      let screenBase = "https://jimgreen.github.io/qlz_ctrl/screen.html";
-      if (/^https?:$/i.test(window.location.protocol)) {
-        const baseUrl = window.location.href.split("#")[0].split("?")[0];
-        screenBase = /\/[^/]*\.html?$/i.test(baseUrl)
-          ? baseUrl.replace(/\/[^/]*\.html?$/i, "/screen.html")
-          : (baseUrl.replace(/\/?$/, "/") + "screen.html");
-      }
+      const screenBase = getQrPublicBaseDir() + "screen.html";
       const query = `?client_id=${encodeURIComponent(cid)}${autoFs ? "&fs=1" : ""}`;
       const fullUrl = `${screenBase}${query}#bind=${encodeURIComponent(token)}`;
       document.getElementById("scrBindUrl").value = fullUrl;
@@ -7154,7 +7185,7 @@
       const baseDir = rawBase.split("#")[0].split("?")[0].replace(/\/[^/]*\.html?$/i, "/").replace(/\/?$/, "/");
       if (/^https?:\/\//i.test(baseDir)) localStorage.setItem(STORAGE_KEY_QR_BASE, baseDir);
 
-      const mode = document.getElementById("qrShareMode")?.value || "mobile";
+      const mode = document.getElementById("qrShareMode")?.value || "screen";
       const qrWrap = document.getElementById("qrShareCanvasWrap");
       const badgeEl = document.getElementById("qrShareBadge");
       const urlEl = document.getElementById("qrShareUrl");
@@ -7172,7 +7203,8 @@
         const readSecret = await hmacSha256Hex(state.cfg.secret, `screen:${cid}`);
         const payload = {
           u: state.cfg.url, p: state.cfg.prefix || "ctrl", d: state.cfg.deviceId || "pc01",
-          t: cid, un: state.cfg.username, pw: state.cfg.password, rs: readSecret, vw: "split", fs: 1
+          t: cid, un: state.cfg.username, pw: state.cfg.password, rs: readSecret,
+          vw: "split", th: currentTheme, lg: currentLang, fs: 1
         };
         const bytes = new TextEncoder().encode(JSON.stringify(payload));
         let bin = ""; bytes.forEach((b) => { bin += String.fromCharCode(b); });
@@ -7181,10 +7213,13 @@
         if (badgeEl) badgeEl.textContent = t("qr.badgeScreen").replace("{cid}", cid);
         if (dlBtn) dlBtn.style.display = "none";
       } else {
-        // 导出给新控制端扫码：刻意不含 clientId，扫码打开后自动分配独立 clientId 防撞车
+        // 导出给新控制端扫码：一次性打包连接参数 + 主题/语言/引擎/格式，刻意不含 clientId（扫码后自动分配独立 ID 防撞车）
         const payload = {
           u: state.cfg.url, p: state.cfg.prefix || "ctrl", d: state.cfg.deviceId || "pc01",
-          un: state.cfg.username, pw: state.cfg.password, s: state.cfg.secret
+          un: state.cfg.username, pw: state.cfg.password, s: state.cfg.secret,
+          th: currentTheme, lg: currentLang,
+          eg: document.getElementById("selEngine")?.value || "deepseek",
+          fm: document.getElementById("selFormat")?.value || "html"
         };
         const bytes = new TextEncoder().encode(JSON.stringify(payload));
         let bin = ""; bytes.forEach((b) => { bin += String.fromCharCode(b); });
@@ -7244,11 +7279,23 @@
       if (!isCfgValid(state.cfg)) { openConfigModal(); return; }
       const prebound = {
         url: state.cfg.url, prefix: state.cfg.prefix || "ctrl", deviceId: state.cfg.deviceId || "pc01",
-        username: state.cfg.username, password: state.cfg.password, secret: state.cfg.secret
+        username: state.cfg.username, password: state.cfg.password, secret: state.cfg.secret,
+        theme: currentTheme, lang: currentLang,
+        engine: document.getElementById("selEngine")?.value || "deepseek",
+        outputFormat: document.getElementById("selFormat")?.value || "html"
       };
-      const injectScript = `<script>window.__PREBOUND_CFG__=${JSON.stringify(prebound).replace(/</g, "\\u003c")};<` + `/script>`;
+      const injectScript = `<script data-prebound="1">window.__PREBOUND_CFG__=${JSON.stringify(prebound).replace(/</g, "\\u003c")};<` + `/script>`;
       const docClone = document.documentElement.cloneNode(true);
-      docClone.querySelectorAll(".modal-mask.open").forEach((el) => el.classList.remove("open"));
+      docClone.querySelectorAll("script[data-prebound]").forEach((s) => s.remove());
+      docClone.querySelectorAll(".modal-mask.open, .prefs-popover.open, .action-menu-wrap.open, .ctx-menu.open").forEach((el) => el.classList.remove("open"));
+      docClone.querySelectorAll(".toast-bar.show").forEach((el) => { el.classList.remove("show"); el.textContent = ""; });
+      ["chatFeed", "sbList", "histTbody", "qrShareCanvasWrap", "scrBindQrWrap", "queueList"].forEach((id) => {
+        const el = docClone.querySelector(`#${id}`);
+        if (el) el.innerHTML = "";
+      });
+      const vp = docClone.querySelector("#resultViewport");
+      if (vp) vp.innerHTML = `<div class="result-empty">—</div>`;
+      docClone.querySelectorAll("input").forEach((inp) => inp.removeAttribute("value"));
       const rawHtml = "<!DOCTYPE html>\n" + docClone.outerHTML.replace("<head>", "<head>\n  " + injectScript);
       downloadBlob(new Blob([rawHtml], { type: "text/html; charset=utf-8" }), "qinling_console.html");
     }
@@ -7333,14 +7380,18 @@
     });
 
     document.getElementById("btnExportToken").addEventListener("click", () => {
-      // 导出共享连接口令时不包含当前设备的 clientId，方便直接发给多台手机各自独立接入
+      // 导出共享连接口令时不包含当前设备的 clientId，并附带当前偏好方便新机零配置接入
       const obj = {
-        url: document.getElementById("cfgUrl").value.trim(),
-        prefix: document.getElementById("cfgPrefix").value.trim() || "ctrl",
-        deviceId: document.getElementById("cfgDevice").value.trim() || "pc01",
-        username: document.getElementById("cfgUser").value.trim(),
-        password: document.getElementById("cfgPass").value,
-        secret: document.getElementById("cfgSecret").value.trim()
+        u: document.getElementById("cfgUrl").value.trim(),
+        p: document.getElementById("cfgPrefix").value.trim() || "ctrl",
+        d: document.getElementById("cfgDevice").value.trim() || "pc01",
+        un: document.getElementById("cfgUser").value.trim(),
+        pw: document.getElementById("cfgPass").value,
+        s: document.getElementById("cfgSecret").value.trim(),
+        th: currentTheme,
+        lg: currentLang,
+        eg: document.getElementById("selEngine")?.value || "deepseek",
+        fm: document.getElementById("selFormat")?.value || "html"
       };
       const bytes = new TextEncoder().encode(JSON.stringify(obj));
       let bin = "";
@@ -7354,10 +7405,13 @@
 
     document.getElementById("btnImportToken").addEventListener("click", () => {
       try {
-        const bin = atob(document.getElementById("cfgToken").value.trim());
+        const raw = document.getElementById("cfgToken").value.trim();
+        const tok = raw.includes("#cfg=") ? decodeURIComponent(raw.split("#cfg=")[1]) : raw;
+        const bin = atob(tok.trim());
         const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-        const obj = JSON.parse(new TextDecoder().decode(bytes));
-        document.getElementById("cfgUrl").value = obj.url || "";
+        const obj = decodeCfgPayload(JSON.parse(new TextDecoder().decode(bytes)));
+        if (!obj || !obj.url) throw new Error("empty");
+        document.getElementById("cfgUrl").value = obj.url;
         document.getElementById("cfgPrefix").value = obj.prefix || "ctrl";
         document.getElementById("cfgDevice").value = obj.deviceId || "pc01";
         // 保留本机独立 Client ID，避免多台设备导入同一口令后冲突
@@ -7368,6 +7422,24 @@
         document.getElementById("cfgPass").value = obj.password || "";
         document.getElementById("cfgSecret").value = obj.secret || "";
         document.getElementById("cfgError").textContent = "";
+        applyImportedPrefs(obj);
+        applyTheme(currentTheme);
+        applyI18n();
+        const next = {
+          url: obj.url,
+          prefix: obj.prefix || "ctrl",
+          deviceId: obj.deviceId || "pc01",
+          clientId: normalizeClientId(document.getElementById("cfgClient").value),
+          username: obj.username || "",
+          password: obj.password || "",
+          secret: obj.secret || ""
+        };
+        if (isCfgValid(next)) {
+          state.cfg = next;
+          localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(next));
+          document.getElementById("cfgModal").classList.remove("open");
+          connectBroker();
+        }
       } catch {
         document.getElementById("cfgError").textContent = t("err.badToken");
       }
