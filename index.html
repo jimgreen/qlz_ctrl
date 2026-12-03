@@ -1542,6 +1542,132 @@
       gap: 6px;
       flex-shrink: 0;
     }
+
+    /* 等候指令序列托盘（有排队任务时自动显示在输入框上方） */
+    .queue-panel {
+      display: none;
+      flex-direction: column;
+      background: var(--bg-canvas);
+      border: var(--border-strong);
+      border-radius: var(--radius-card);
+      overflow: hidden;
+    }
+    .queue-panel.show { display: flex; }
+    .queue-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      height: 28px;
+      padding: 0 9px;
+      background: var(--bg-elevated);
+      border-bottom: var(--border);
+      cursor: pointer;
+      user-select: none;
+    }
+    .queue-panel.collapsed .queue-head { border-bottom: none; }
+    .queue-head-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .queue-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+    .queue-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 16px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .queue-toggle-ico {
+      width: 14px;
+      height: 14px;
+      color: var(--text-secondary);
+      transition: transform 160ms ease-out;
+      flex-shrink: 0;
+    }
+    .queue-panel.collapsed .queue-toggle-ico { transform: rotate(-90deg); }
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      max-height: 136px;
+      overflow-y: auto;
+    }
+    .queue-panel.collapsed .queue-list { display: none; }
+    .queue-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-bottom: var(--border);
+      transition: background 140ms ease-out;
+    }
+    .queue-item:last-child { border-bottom: none; }
+    .queue-item:hover { background: var(--bg-elevated); }
+    .queue-item-main {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+    .queue-item-idx {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+      min-width: 14px;
+      text-align: right;
+      flex-shrink: 0;
+    }
+    .queue-item-text {
+      font-size: 12.5px;
+      color: var(--text-primary);
+      line-height: 1.4;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+      flex: 1;
+      min-width: 0;
+    }
+    .queue-item-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .queue-act-btn {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: none;
+      border-radius: var(--radius-btn);
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 140ms ease-out, color 140ms ease-out;
+    }
+    .queue-act-btn:hover { background: var(--bg-subtle); color: var(--text-primary); }
+    .queue-act-btn.del:hover { background: var(--danger-soft); color: var(--danger); }
+    .queue-act-btn svg { width: 14px; height: 14px; }
     .toast-bar { font-size: 11.5px; color: var(--warn); display: none; }
     .toast-bar.show { display: block; }
     .quick-bar {
@@ -1904,8 +2030,20 @@
         </div>
       </div>
 
-      <!-- 下方固定：语音 + 文字输入区 -->
+      <!-- 下方固定：等候队列 + 语音 + 文字输入区 -->
       <footer class="composer">
+        <div class="queue-panel" id="queuePanel" aria-label="Queued Commands">
+          <div class="queue-head" id="queueHead">
+            <div class="queue-head-left">
+              <span class="queue-title" data-i18n="queue.title">等候序列</span>
+              <span class="queue-count" id="queueCount">0</span>
+            </div>
+            <svg class="queue-toggle-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+          <div class="queue-list" id="queueList"></div>
+        </div>
         <div class="toast-bar" id="toastBar"></div>
         <div class="quick-bar">
           <div class="quick-chips">
@@ -2132,6 +2270,9 @@
         "chip.tools": "/工具",
         "chip.help": "/帮助",
         "engine.title": "Agent 引擎（DeepSeek Harness / Google Antigravity）",
+        "queue.title": "等候序列",
+        "queue.edit": "撤回到编辑态",
+        "queue.delete": "删除该条指令",
         "fmt.none": "仅文字",
         "ph.input": "输入或语音说出指令...",
         "ph.searchHist": "关键词搜索...",
@@ -2239,6 +2380,9 @@
         "chip.tools": "/tools",
         "chip.help": "/help",
         "engine.title": "Agent Engine (DeepSeek Harness / Google Antigravity)",
+        "queue.title": "Queued Commands",
+        "queue.edit": "Recall to editor",
+        "queue.delete": "Remove from queue",
         "fmt.none": "Text only",
         "ph.input": "Type or speak a command...",
         "ph.searchHist": "Search keyword...",
@@ -2346,6 +2490,9 @@
         "chip.tools": "/tools",
         "chip.help": "/help",
         "engine.title": "Движок агента (DeepSeek Harness / Google Antigravity)",
+        "queue.title": "Очередь команд",
+        "queue.edit": "Вернуть в ввод",
+        "queue.delete": "Удалить из очереди",
         "fmt.none": "Текст",
         "ph.input": "Введите команду или скажите...",
         "ph.searchHist": "Поиск по ключу...",
@@ -2509,6 +2656,7 @@
         renderHistoryTable();
       }
       renderHistorySidebar(true);
+      renderCommandQueue();
     }
 
     /* ==================== 2. 跨语言规范 JSON、SHA-256 与 HMAC-SHA256 ==================== */
@@ -2698,6 +2846,8 @@
       messages: [],
       pendingReqs: new Map(),
       fileBuffers: new Map(),
+      queuedCommands: [],    // [{ id, text, engine, outputFormat, createdAt }]
+      queueCollapsed: false,
       remoteHistory: [],
       currentResult: null,   // { title, text, fileRecord, fileMeta }
       activeBlobUrl: null,
@@ -3595,10 +3745,161 @@
       return reqId;
     }
 
-    async function sendChatMessage(overrideText = null) {
+    function hasWorkingTask() {
+      return state.messages.some((m) => m.role === "pc" && m.status === "working");
+    }
+
+    function renderCommandQueue() {
+      const panel = document.getElementById("queuePanel");
+      const countEl = document.getElementById("queueCount");
+      const listEl = document.getElementById("queueList");
+      if (!panel || !countEl || !listEl) return;
+
+      const items = state.queuedCommands;
+      countEl.textContent = String(items.length);
+      panel.classList.toggle("show", items.length > 0);
+      panel.classList.toggle("collapsed", state.queueCollapsed);
+      listEl.innerHTML = "";
+      if (items.length === 0) return;
+
+      items.forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = "queue-item";
+
+        const engTag = item.engine === "deepseek" ? "DSH" : (item.engine === "antigravity" ? "AGY" : "");
+        const fmtTag = item.outputFormat && item.outputFormat !== "none" ? item.outputFormat.toUpperCase() : "";
+
+        const main = document.createElement("div");
+        main.className = "queue-item-main";
+        main.innerHTML =
+          `<span class="queue-item-idx">${idx + 1}</span>` +
+          (engTag ? `<span class="fmt-tag">${engTag}</span>` : "") +
+          (fmtTag ? `<span class="fmt-tag">${escapeHtml(fmtTag)}</span>` : "") +
+          `<div class="queue-item-text" title="${escapeHtml(item.text)}">${escapeHtml(item.text)}</div>`;
+
+        const actions = document.createElement("div");
+        actions.className = "queue-item-actions";
+
+        // 图标 1：撤回到编辑态
+        const btnEdit = document.createElement("button");
+        btnEdit.type = "button";
+        btnEdit.className = "queue-act-btn";
+        btnEdit.title = t("queue.edit");
+        btnEdit.setAttribute("aria-label", t("queue.edit"));
+        btnEdit.innerHTML =
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+          `<path d="M12 20h9"></path>` +
+          `<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>` +
+          `</svg>`;
+        btnEdit.addEventListener("click", () => recallQueuedCommand(item.id));
+
+        // 图标 2：直接删除
+        const btnDel = document.createElement("button");
+        btnDel.type = "button";
+        btnDel.className = "queue-act-btn del";
+        btnDel.title = t("queue.delete");
+        btnDel.setAttribute("aria-label", t("queue.delete"));
+        btnDel.innerHTML =
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+          `<polyline points="3 6 5 6 21 6"></polyline>` +
+          `<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>` +
+          `<path d="M10 11v6"></path><path d="M14 11v6"></path>` +
+          `<path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>` +
+          `</svg>`;
+        btnDel.addEventListener("click", () => removeQueuedCommand(item.id));
+
+        actions.appendChild(btnEdit);
+        actions.appendChild(btnDel);
+        row.appendChild(main);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      });
+    }
+
+    function enqueueCommand(text, engine, outputFormat) {
+      state.queuedCommands.push({
+        id: `q_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
+        text,
+        engine,
+        outputFormat,
+        createdAt: Date.now()
+      });
+      state.queueCollapsed = false;
+      renderCommandQueue();
+    }
+
+    function recallQueuedCommand(queueId) {
+      const idx = state.queuedCommands.findIndex((it) => it.id === queueId);
+      if (idx === -1) return;
+      const [item] = state.queuedCommands.splice(idx, 1);
+      renderCommandQueue();
+
       const inputEl = document.getElementById("chatInput");
+      const selEngEl = document.getElementById("selEngine");
+      const selFmtEl = document.getElementById("selFormat");
+      if (selEngEl && (item.engine === "deepseek" || item.engine === "antigravity")) {
+        selEngEl.value = item.engine;
+        localStorage.setItem(STORAGE_KEY_ENGINE, item.engine);
+      }
+      if (selFmtEl && item.outputFormat) {
+        selFmtEl.value = item.outputFormat;
+        localStorage.setItem(STORAGE_KEY_FMT, item.outputFormat);
+      }
+      if (inputEl) {
+        const existing = inputEl.value.trim();
+        inputEl.value = existing ? `${item.text}\n${existing}` : item.text;
+        resetInputHistoryCursor();
+        autoResizeInput();
+        inputEl.focus();
+        inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+      }
+    }
+
+    function removeQueuedCommand(queueId) {
+      const idx = state.queuedCommands.findIndex((it) => it.id === queueId);
+      if (idx === -1) return;
+      state.queuedCommands.splice(idx, 1);
+      renderCommandQueue();
+    }
+
+    function flushNextQueuedCommand() {
+      if (state.queuedCommands.length === 0) return;
+      if (hasWorkingTask()) return;
+      if (!state.client || state.brokerState !== "connected") return;
+      setTimeout(() => {
+        if (state.queuedCommands.length === 0 || hasWorkingTask()) return;
+        if (!state.client || state.brokerState !== "connected") return;
+        const nextItem = state.queuedCommands.shift();
+        renderCommandQueue();
+        if (nextItem) {
+          sendChatMessage(nextItem.text, {
+            fromQueue: true,
+            engine: nextItem.engine,
+            outputFormat: nextItem.outputFormat
+          });
+        }
+      }, 120);
+    }
+
+    async function sendChatMessage(overrideText = null, options = null) {
+      const inputEl = document.getElementById("chatInput");
+      const fromQueue = Boolean(options && options.fromQueue);
       const text = (overrideText !== null ? overrideText : inputEl.value).trim();
       if (!text) return;
+
+      const outputFormat = (options && options.outputFormat) || document.getElementById("selFormat").value;
+      const selectedEngine = (options && options.engine) || (document.getElementById("selEngine")?.value || "deepseek").trim();
+
+      // 若上一条指令仍在执行中，新输入的指令自动进入等候序列（支持多条），不强行并发发送
+      if (!fromQueue && hasWorkingTask()) {
+        enqueueCommand(text, selectedEngine, outputFormat);
+        if (overrideText === null) {
+          inputEl.value = "";
+          inputEl.style.height = "36px";
+          resetInputHistoryCursor();
+        }
+        return;
+      }
 
       // 发送指令立即切换到日志页查看实时过程日志
       switchTab("log");
@@ -3608,8 +3909,6 @@
         return;
       }
 
-      const outputFormat = document.getElementById("selFormat").value;
-      const selectedEngine = (document.getElementById("selEngine")?.value || "deepseek").trim();
       if (overrideText === null) {
         inputEl.value = "";
         inputEl.style.height = "36px";
@@ -3803,6 +4102,7 @@
         renderHistoryTable();
       }
       renderHistorySidebar(true);
+      renderCommandQueue();
     }
 
     async function handleRespPacket(pkt) {
@@ -3845,6 +4145,7 @@
               }
             });
             renderChatFeed(false);
+            flushNextQueuedCommand();
           }
         } else {
           showToast(pkt.msg || "cancel failed");
@@ -3864,6 +4165,7 @@
         msg.pendingAutoOpen = false;
         localDb.putMsg(msg);
         renderChatFeed(true);
+        flushNextQueuedCommand();
         return;
       }
       if (pkt.code === 0) {
@@ -3889,11 +4191,13 @@
         } else {
           msg.pendingAutoOpen = true;
         }
+        flushNextQueuedCommand();
       } else {
         msg.status = "error";
         msg.text = `[${pkt.code}] ${pkt.msg || "error"}`;
         localDb.putMsg(msg);
         renderChatFeed(true);
+        flushNextQueuedCommand();
       }
     }
 
@@ -4588,6 +4892,14 @@
         if (m.role === "user") pushDedup(m.text);
       });
       return list;
+    }
+
+    const queueHead = document.getElementById("queueHead");
+    if (queueHead) {
+      queueHead.addEventListener("click", () => {
+        state.queueCollapsed = !state.queueCollapsed;
+        renderCommandQueue();
+      });
     }
 
     // 点击输入区或发送指令 -> 自动切换到「日志」页
