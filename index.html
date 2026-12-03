@@ -4034,6 +4034,9 @@
             if (selEngEl) selEngEl.value = state.pcDefaultEngine;
           }
           renderStatusStrip();
+          if (state.pcState === "online") {
+            reconcileStaleWorkingTasks();
+          }
           return;
         }
         if (topic === tp.progress) {
@@ -4463,7 +4466,90 @@
         return;
       }
       pcMsg.reqId = reqId;
+      // 必须将分配好的 reqId 立刻落盘 IndexedDB，防止刷新页面后回包无法匹配而永久卡在 5%
+      localDb.putMsg(pcMsg);
       state.pendingReqs.set(reqId, { sentAt: performance.now(), msgId: pcMsg.id, kind: "chat" });
+    }
+
+    function reconcileStaleWorkingTasks() {
+      // 查找刷新页面或断线遗留的僵尸 working 任务（不在当前内存 pendingReqs 中）
+      const stale = state.messages.filter(
+        (m) => m.role === "pc" && m.status === "working" && (!m.reqId || !state.pendingReqs.has(m.reqId))
+      );
+      if (stale.length === 0) return;
+      if (!state.client || state.brokerState !== "connected") return;
+      if (state._reconciling) return;
+      state._reconciling = true;
+      sendSignedAction("history_list", { keyword: "", limit: 30 }).then((reqId) => {
+        if (reqId) {
+          state.pendingReqs.set(reqId, { sentAt: performance.now(), kind: "reconcile_history" });
+        } else {
+          state._reconciling = false;
+        }
+      }).catch(() => {
+        state._reconciling = false;
+      });
+    }
+
+    function applyReconcileHistory(remoteItems) {
+      state._reconciling = false;
+      const stale = state.messages.filter(
+        (m) => m.role === "pc" && m.status === "working" && (!m.reqId || !state.pendingReqs.has(m.reqId))
+      );
+      if (stale.length === 0) return;
+
+      let changed = false;
+      const now = Date.now();
+      for (const m of stale) {
+        const normPrompt = (m.promptText || "").trim().replace(/[。！!.？?\s]+$/g, "");
+        let matched = null;
+        if (m.reqId) {
+          matched = remoteItems.find((r) => r.req_id === m.reqId) || null;
+        }
+        if (!matched && normPrompt) {
+          matched = remoteItems.find((r) => {
+            const rp = splitPromptSteers(r.user_text || "", null).main.replace(/[。！!.？?\s]+$/g, "");
+            const rTsMs = Number(r.created_ts || 0) * 1000;
+            return rp === normPrompt && (!rTsMs || Math.abs(rTsMs - m.createdAt) < 10 * 60 * 1000);
+          }) || null;
+        }
+        if (matched) {
+          const ps = splitPromptSteers(matched.user_text || m.promptText || "", null);
+          m.reqId = matched.req_id || m.reqId;
+          m.status = matched.status === "ok" ? "done" : "error";
+          m.deliveryState = "acked";
+          m.percent = 100;
+          m.collapsed = true;
+          m.text = matched.reply_text || m.text || "ok";
+          if (ps.steers.length > 0) {
+            m.steers = ps.steers.map((s) => ({ text: s, status: "done" }));
+          }
+          if (matched.file_id && !m.file) {
+            m.file = {
+              file_id: matched.file_id,
+              filename: matched.filename || "report.html",
+              format: (matched.filename || "html").split(".").pop(),
+              receiving: false,
+              cached: false
+            };
+          }
+          localDb.putMsg(m);
+          changed = true;
+        } else if (now - (m.createdAt || 0) > 120 * 1000) {
+          // 超过 2 分钟且服务端历史无记录、又无活跃内存等待：自动解除僵尸锁定
+          m.status = "cancelled";
+          m.collapsed = true;
+          m.text = m.text || t("prog.cancelled");
+          localDb.putMsg(m);
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        renderChatFeed(true);
+        renderHistorySidebar(true);
+        flushNextQueuedCommand();
+      }
     }
 
     function findMsgByReqId(reqId) {
@@ -4477,7 +4563,14 @@
     const progressSeenMap = new Map();
 
     function handleProgressPacket(pkt) {
-      const msg = findMsgByReqId(pkt.req_id);
+      let msg = findMsgByReqId(pkt.req_id);
+      if (!msg && pkt.req_id) {
+        const orphanWorking = state.messages.filter((m) => m.role === "pc" && m.status === "working" && !m.reqId);
+        if (orphanWorking.length === 1) {
+          msg = orphanWorking[0];
+          msg.reqId = pkt.req_id;
+        }
+      }
       if (!msg) return;
       if (!msg.logs) msg.logs = [];
       const reqKey = String(pkt.req_id || msg.id);
@@ -4502,6 +4595,7 @@
       msg.deliveryState = "acked";
       msg.logs.push(line);
       msg.percent = Math.max(Number(msg.percent) || 0, Number(pct) || 0);
+      localDb.putMsg(msg);
       renderChatFeed(true);
     }
 
@@ -4623,6 +4717,16 @@
         state.pendingReqs.delete(pkt.req_id);
       }
 
+      if (pending && pending.kind === "reconcile_history") {
+        if (pkt.code === 0 && pkt.data && Array.isArray(pkt.data.items)) {
+          state.remoteHistory = pkt.data.items;
+          applyReconcileHistory(pkt.data.items);
+        } else {
+          state._reconciling = false;
+        }
+        return;
+      }
+
       if (pending && pending.kind === "history_list") {
         if (pkt.code === 0 && pkt.data && Array.isArray(pkt.data.items)) {
           state.remoteHistory = pkt.data.items;
@@ -4701,7 +4805,15 @@
         return;
       }
 
-      const msg = pending ? state.messages.find((m) => m.id === pending.msgId) : findMsgByReqId(pkt.req_id);
+      let msg = pending ? state.messages.find((m) => m.id === pending.msgId) : findMsgByReqId(pkt.req_id);
+      if (!msg) {
+        // 兜底匹配：若刷新前漏落盘 reqId，按唯一无 reqId 的 working 占位消息匹配，杜绝静默吞包
+        const orphanWorking = state.messages.filter((m) => m.role === "pc" && m.status === "working" && !m.reqId);
+        if (orphanWorking.length === 1) {
+          msg = orphanWorking[0];
+          msg.reqId = pkt.req_id;
+        }
+      }
       if (!msg) return;
 
       msg.rttMs = state.lastRttMs;
