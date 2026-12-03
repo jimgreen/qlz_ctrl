@@ -1,0 +1,886 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+局域网电脑端多客户端解耦守护脚本（MQTT over TLS / WSS + Per-Client Mailbox）
+
+核心特性：
+1. 支持多个手机/浏览器客户端同时独立接入，相互彻底解耦、零串台：
+   - 上行专属指令通道：ctrl/{device_id}/cmd/{client_id}（同时兼容旧版 ctrl/{device_id}/cmd）
+   - 下行专属信箱：progress/{client_id}、file/{client_id}、resp/{client_id}
+   - 每个客户端独立会话（ClientSession）：独立 ReplayGuard、独立并发信号量、独立 MCP 桥接、
+     独立报告子目录及按 client_id 严格隔离的 SQLite 历史与文件访问权限。
+2. 强制校验 Topic 中的 client_id 与签名载荷内 client_id 一致，杜绝跨端重放与冒充。
+3. 支持在 config.json 中为不同 client_id 可选配置独立 app_secret 与 allow_control 门禁。
+4. 掉线指数退避自动重连 + LWT 遗嘱与 Retain 在线状态同步 + 48KB 分片 SHA-256 文件传输。
+"""
+
+from __future__ import annotations
+
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import hmac
+import json
+import logging
+import os
+import platform
+import re
+import signal
+import socket
+import ssl
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from mcp_bridge import QinlingMCPBridge
+from report_builder import TaskHistoryStore, export_report
+
+try:
+    import paho.mqtt.client as mqtt
+except ImportError:
+    mqtt = None  # 允许在未安装 paho-mqtt 时仍可导入纯逻辑模块做单元测试
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+LOGGER = logging.getLogger("pc_agent")
+
+START_MONO = time.monotonic()
+CHUNK_RAW_BYTES = 48 * 1024  # 每片 48KB 原始字节，Base64 后约 64KB
+CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+
+ActionHandler = Callable[[Dict[str, Any]], Dict[str, Any]]
+ACTION_HANDLERS: Dict[str, ActionHandler] = {}
+
+
+def register_action(name: str) -> Callable[[ActionHandler], ActionHandler]:
+    """注册同步基础指令的装饰器。"""
+
+    def decorator(func: ActionHandler) -> ActionHandler:
+        ACTION_HANDLERS[name] = func
+        return func
+
+    return decorator
+
+
+@register_action("ping")
+def handle_ping(params: Dict[str, Any]) -> Dict[str, Any]:
+    """连通性探活指令。"""
+    return {
+        "pong": True,
+        "pc_ts": int(time.time()),
+        "echo_note": params.get("note", ""),
+    }
+
+
+@register_action("sys_info")
+def handle_sys_info(_params: Dict[str, Any]) -> Dict[str, Any]:
+    """返回当前局域网主机的基础运行状态。"""
+    return {
+        "hostname": socket.gethostname(),
+        "os": f"{platform.system()} {platform.release()}",
+        "arch": platform.machine(),
+        "python": platform.python_version(),
+        "pid": os.getpid(),
+        "uptime_sec": round(time.monotonic() - START_MONO, 1),
+    }
+
+
+@register_action("echo")
+def handle_echo(params: Dict[str, Any]) -> Dict[str, Any]:
+    """原样回显参数，用于联调 JSON 负载与编码一致性。"""
+    return {"received": params}
+
+
+def sanitize_client_id(raw: Optional[str]) -> Optional[str]:
+    """校验并规范化 client_id，仅允许字母、数字、下划线和连字符，防路径穿越。"""
+    if raw is None:
+        return None
+    val = str(raw).strip()
+    if not CLIENT_ID_PATTERN.match(val):
+        return None
+    return val
+
+
+def parse_cmd_topic(topic: str, topic_prefix: str, device_id: str) -> Tuple[bool, Optional[str]]:
+    """
+    解析上行指令主题。
+    返回 (is_valid_cmd_topic, client_id_or_none)。
+    - ctrl/{device_id}/cmd            -> (True, None)        # 兼容旧版单端模式
+    - ctrl/{device_id}/cmd/{cid}      -> (True, cid)         # 多客户端专属通道
+    - 其他/非法 client_id             -> (False, None)
+    """
+    base = f"{topic_prefix}/{device_id}/cmd"
+    if topic == base:
+        return True, None
+    if topic.startswith(base + "/"):
+        cid_raw = topic[len(base) + 1 :]
+        cid = sanitize_client_id(cid_raw)
+        if cid:
+            return True, cid
+    return False, None
+
+
+def canonical_json(obj: Any) -> str:
+    """
+    生成跨语言确定性紧凑 JSON 字符串（键名递归排序、无额外空格、保留 UTF-8 原字符）。
+    需与前端 JS 的 canonicalJson 保持完全一致。
+    """
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def build_sign_message(req_id: str, ts: int, action: str, params: Dict[str, Any]) -> str:
+    """拼接 HMAC 签名原文。"""
+    return f"{req_id}\n{ts}\n{action}\n{canonical_json(params)}"
+
+
+def compute_hmac_sha256(secret: str, req_id: str, ts: int, action: str, params: Dict[str, Any]) -> str:
+    """计算小写十六进制 HMAC-SHA256 签名。"""
+    msg = build_sign_message(req_id, ts, action, params).encode("utf-8")
+    return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
+def slice_file_chunks(raw_bytes: bytes, chunk_size: int = CHUNK_RAW_BYTES) -> List[str]:
+    """将文件原始字节切分为若干 Base64 字符串分片。"""
+    if not raw_bytes:
+        return [""]
+    chunks: List[str] = []
+    for offset in range(0, len(raw_bytes), chunk_size):
+        piece = raw_bytes[offset : offset + chunk_size]
+        chunks.append(base64.b64encode(piece).decode("ascii"))
+    return chunks
+
+
+class ReplayGuard:
+    """基于内存过期表防同一 req_id 在时间窗口内重复执行。"""
+
+    def __init__(self, ttl_sec: int = 120, max_entries: int = 2048) -> None:
+        self._ttl_sec = max(10, ttl_sec)
+        self._max_entries = max(64, max_entries)
+        self._seen: Dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def _prune(self, now: float) -> None:
+        expired = [k for k, exp in self._seen.items() if exp <= now]
+        for key in expired:
+            del self._seen[key]
+        if len(self._seen) > self._max_entries:
+            overflow = len(self._seen) - self._max_entries
+            for key, _ in sorted(self._seen.items(), key=lambda item: item[1])[:overflow]:
+                del self._seen[key]
+
+    def is_seen(self, req_id: str, now: Optional[float] = None) -> bool:
+        ts_now = time.time() if now is None else now
+        with self._lock:
+            self._prune(ts_now)
+            return req_id in self._seen
+
+    def mark_seen(self, req_id: str, now: Optional[float] = None) -> None:
+        ts_now = time.time() if now is None else now
+        with self._lock:
+            self._prune(ts_now)
+            self._seen[req_id] = ts_now + self._ttl_sec
+
+
+def verify_request(
+    raw_payload: str,
+    app_secret: str,
+    replay_guard: ReplayGuard,
+    max_skew_sec: int = 60,
+    now_ts: Optional[int] = None,
+    expected_client_id: Optional[str] = None,
+) -> Tuple[int, str, Optional[Dict[str, Any]], str]:
+    """
+    解析、时间窗检查、HMAC-SHA256 验签、跨端 client_id 一致性校验及 req_id 防重放。
+    返回 (code, msg, parsed_dict_or_none, req_id)。code == 0 表示校验通过。
+    """
+    current_ts = int(time.time()) if now_ts is None else int(now_ts)
+
+    try:
+        payload = json.loads(raw_payload)
+    except Exception:
+        return 400, "invalid json", None, ""
+
+    if not isinstance(payload, dict):
+        return 400, "payload must be json object", None, ""
+
+    req_id = payload.get("req_id")
+    ts = payload.get("ts")
+    action = payload.get("action")
+    params = payload.get("params", {})
+    sig = payload.get("sig")
+
+    if not isinstance(req_id, str) or not req_id.strip():
+        return 400, "missing req_id", None, ""
+    if not isinstance(ts, int) or isinstance(ts, bool):
+        return 400, "invalid ts", None, req_id
+    if not isinstance(action, str) or not action.strip():
+        return 400, "missing action", None, req_id
+    if not isinstance(params, dict):
+        return 400, "params must be json object", None, req_id
+    if not isinstance(sig, str) or not sig:
+        return 401, "missing signature", None, req_id
+
+    if abs(current_ts - ts) > max_skew_sec:
+        return 403, f"timestamp expired (skew > {max_skew_sec}s)", None, req_id
+
+    expected_sig = compute_hmac_sha256(app_secret, req_id, ts, action, params)
+    if not hmac.compare_digest(expected_sig, sig.lower()):
+        return 401, "invalid signature", None, req_id
+
+    # 若通过专属通道 cmd/{client_id} 上行，强制要求已签名 params 中的 client_id 严格匹配
+    if expected_client_id is not None:
+        signed_cid = sanitize_client_id(params.get("client_id"))
+        if signed_cid != expected_client_id:
+            return 403, "client_id mismatch", None, req_id
+
+    if replay_guard.is_seen(req_id, now=float(current_ts)):
+        return 409, "replay detected", None, req_id
+    replay_guard.mark_seen(req_id, now=float(current_ts))
+
+    return (
+        0,
+        "ok",
+        {
+            "req_id": req_id,
+            "ts": ts,
+            "action": action,
+            "params": params,
+            "client_id": expected_client_id or "default",
+        },
+        req_id,
+    )
+
+
+def verify_and_dispatch(
+    raw_payload: str,
+    app_secret: str,
+    replay_guard: ReplayGuard,
+    max_skew_sec: int = 60,
+    now_ts: Optional[int] = None,
+    expected_client_id: Optional[str] = None,
+) -> Tuple[int, str, Dict[str, Any], str]:
+    """同步验签并分发基础动作（保留兼容接口与单元测试入口）。"""
+    code, msg, parsed, req_id = verify_request(
+        raw_payload=raw_payload,
+        app_secret=app_secret,
+        replay_guard=replay_guard,
+        max_skew_sec=max_skew_sec,
+        now_ts=now_ts,
+        expected_client_id=expected_client_id,
+    )
+    if code != 0 or parsed is None:
+        return code, msg, {}, req_id
+
+    action = parsed["action"]
+    params = parsed["params"]
+    handler = ACTION_HANDLERS.get(action)
+    if handler is None:
+        return 404, f"unknown action: {action}", {"available": sorted(ACTION_HANDLERS.keys())}, req_id
+
+    try:
+        result = handler(params)
+        return 0, "ok", result, req_id
+    except Exception as exc:
+        LOGGER.exception("指令执行异常 action=%s req_id=%s", action, req_id)
+        return 500, f"handler error: {exc}", {}, req_id
+
+
+class ClientSession:
+    """单个接入客户端的完全独立运行时上下文（解耦队列、防重放、桥接、报告目录与信箱）。"""
+
+    def __init__(
+        self,
+        *,
+        client_id: str,
+        scoped_topics: bool,
+        topic_prefix: str,
+        device_id: str,
+        app_secret: str,
+        allow_control: bool,
+        mcp_cfg: Dict[str, Any],
+        llm_cfg: Dict[str, Any],
+        reports_root: Path,
+        max_skew_sec: int,
+        concurrency_limit: int,
+    ) -> None:
+        self.client_id = client_id
+        self.scoped_topics = scoped_topics
+        self.app_secret = app_secret
+        self.allow_control = allow_control
+        self.reports_dir = reports_root / client_id
+        self.replay_guard = ReplayGuard(ttl_sec=max(120, max_skew_sec * 2))
+        self.semaphore = threading.Semaphore(max(1, concurrency_limit))
+        self.mcp_bridge = QinlingMCPBridge(
+            mcp_dir=mcp_cfg["mcp_dir"],
+            mcp_config_path=mcp_cfg["config_path"],
+            allow_control=allow_control,
+            llm_cfg=llm_cfg,
+        )
+        self.last_active_ts = time.time()
+        self.active_tasks = 0
+        self._lock = threading.Lock()
+
+        base = f"{topic_prefix}/{device_id}"
+        if scoped_topics:
+            self.topic_resp = f"{base}/resp/{client_id}"
+            self.topic_progress = f"{base}/progress/{client_id}"
+            self.topic_file = f"{base}/file/{client_id}"
+        else:
+            self.topic_resp = f"{base}/resp"
+            self.topic_progress = f"{base}/progress"
+            self.topic_file = f"{base}/file"
+
+    def try_acquire(self) -> bool:
+        if not self.semaphore.acquire(blocking=False):
+            return False
+        with self._lock:
+            self.active_tasks += 1
+            self.last_active_ts = time.time()
+        return True
+
+    def release(self) -> None:
+        with self._lock:
+            self.active_tasks = max(0, self.active_tasks - 1)
+            self.last_active_ts = time.time()
+        self.semaphore.release()
+
+
+class ClientSessionManager:
+    """管理全部独立客户端会话，支持按 client_id 隔离密钥、权限与并发配额。"""
+
+    def __init__(self, cfg: Dict[str, Any], reports_root: Path) -> None:
+        self.cfg = cfg
+        self.reports_root = reports_root
+        self._sessions: Dict[str, ClientSession] = {}
+        self._lock = threading.Lock()
+
+    def get_or_create(self, client_id: Optional[str]) -> ClientSession:
+        scoped = client_id is not None
+        key = client_id if scoped else "default"
+        with self._lock:
+            existing = self._sessions.get(key)
+            if existing is not None:
+                existing.last_active_ts = time.time()
+                return existing
+
+            client_overrides = self.cfg.get("clients", {}).get(key, {})
+            if not isinstance(client_overrides, dict):
+                client_overrides = {}
+
+            secret = str(client_overrides.get("secret") or self.cfg["app_secret"])
+            allow_ctrl = bool(
+                client_overrides.get("allow_control")
+                if "allow_control" in client_overrides
+                else self.cfg["mcp"]["allow_control"]
+            )
+            per_limit = int(
+                client_overrides.get("concurrency")
+                or self.cfg.get("per_client_concurrency", 2)
+            )
+
+            session = ClientSession(
+                client_id=key,
+                scoped_topics=scoped,
+                topic_prefix=self.cfg["topic_prefix"],
+                device_id=self.cfg["device_id"],
+                app_secret=secret,
+                allow_control=allow_ctrl,
+                mcp_cfg=self.cfg["mcp"],
+                llm_cfg=self.cfg["llm"],
+                reports_root=self.reports_root,
+                max_skew_sec=self.cfg["max_skew_sec"],
+                concurrency_limit=per_limit,
+            )
+            self._sessions[key] = session
+            LOGGER.info(
+                "初始化独立客户端会话 client_id=%s scoped=%s allow_control=%s concurrency=%d",
+                key,
+                scoped,
+                allow_ctrl,
+                per_limit,
+            )
+            return session
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "session_count": len(self._sessions),
+                "active_tasks": sum(s.active_tasks for s in self._sessions.values()),
+            }
+
+
+def load_config(config_path: Path) -> Dict[str, Any]:
+    """从配置文件加载设置（向后兼容旧版 config.json，支持多客户端独立覆盖与环境变量）。"""
+    data: Dict[str, Any] = {}
+    if config_path.exists():
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+
+    def pick(key: str, env_key: str, default: Any = "") -> Any:
+        env_val = os.getenv(env_key)
+        if env_val is not None and env_val != "":
+            return env_val
+        return data.get(key, default)
+
+    mcp_raw = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
+    llm_raw = data.get("llm") if isinstance(data.get("llm"), dict) else {}
+    clients_raw = data.get("clients") if isinstance(data.get("clients"), dict) else {}
+
+    cfg = {
+        "broker_host": str(pick("broker_host", "MQTT_BROKER_HOST", "")).strip(),
+        "broker_port": int(pick("broker_port", "MQTT_BROKER_PORT", 8883)),
+        "transport": str(pick("transport", "MQTT_TRANSPORT", "tcp")).strip().lower(),
+        "ws_path": str(pick("ws_path", "MQTT_WS_PATH", "/mqtt")).strip(),
+        "username": str(pick("username", "MQTT_USERNAME", "")).strip(),
+        "password": str(pick("password", "MQTT_PASSWORD", "")),
+        "device_id": str(pick("device_id", "MQTT_DEVICE_ID", "pc01")).strip(),
+        "topic_prefix": str(pick("topic_prefix", "MQTT_TOPIC_PREFIX", "ctrl")).strip().strip("/"),
+        "app_secret": str(pick("app_secret", "MQTT_APP_SECRET", "")),
+        "ca_certs": str(pick("ca_certs", "MQTT_CA_CERTS", "")).strip(),
+        "max_skew_sec": int(pick("max_skew_sec", "MQTT_MAX_SKEW_SEC", 60)),
+        "keepalive": int(pick("keepalive", "MQTT_KEEPALIVE", 30)),
+        "max_file_mb": float(pick("max_file_mb", "MQTT_MAX_FILE_MB", 5.0)),
+        "max_workers": max(4, int(pick("max_workers", "MQTT_MAX_WORKERS", 12))),
+        "per_client_concurrency": max(1, int(pick("per_client_concurrency", "MQTT_PER_CLIENT_CONCURRENCY", 2))),
+        "clients": clients_raw,
+        "mcp": {
+            "mcp_dir": str(os.getenv("QINLING_MCP_DIR") or mcp_raw.get("mcp_dir") or "d:/qinling/mcp"),
+            "config_path": str(os.getenv("QINLING_MCP_CONFIG") or mcp_raw.get("config_path") or ""),
+            "allow_control": bool(
+                os.getenv("QINLING_MCP_ALLOW_CONTROL", "").lower() == "true"
+                or mcp_raw.get("allow_control", False)
+            ),
+        },
+        "llm": {
+            "enabled": bool(os.getenv("LLM_API_KEY") or llm_raw.get("enabled", False)),
+            "base_url": str(os.getenv("LLM_BASE_URL") or llm_raw.get("base_url") or "https://api.deepseek.com/v1"),
+            "api_key": str(os.getenv("LLM_API_KEY") or llm_raw.get("api_key") or ""),
+            "model": str(os.getenv("LLM_MODEL") or llm_raw.get("model") or "deepseek-chat"),
+            "max_turns": int(llm_raw.get("max_turns", 6)),
+            "timeout_sec": float(llm_raw.get("timeout_sec", 60)),
+        },
+    }
+
+    required = ["broker_host", "username", "password", "device_id", "app_secret"]
+    missing = [k for k in required if not cfg[k] or "CHANGE_ME" in str(cfg[k])]
+    if missing:
+        raise ValueError(
+            f"配置不完整，请复制 config.example.json 为 config.json 并填写: {', '.join(missing)}"
+        )
+    return cfg
+
+
+class RemoteControlAgent:
+    """局域网电脑端多客户端解耦 MQTT 守护服务。"""
+
+    def __init__(self, cfg: Dict[str, Any], base_dir: Optional[Path] = None) -> None:
+        if mqtt is None:
+            raise RuntimeError("未安装 paho-mqtt，请先执行: pip install -r requirements.txt")
+
+        self.cfg = cfg
+        self.base_dir = base_dir or Path(__file__).resolve().parent
+        self.reports_root = self.base_dir / "data" / "reports"
+        self.history = TaskHistoryStore(self.base_dir / "data" / "history.db")
+        self.sessions = ClientSessionManager(cfg, self.reports_root)
+
+        self.device_id = cfg["device_id"]
+        prefix = cfg["topic_prefix"]
+        self.topic_status = f"{prefix}/{self.device_id}/status"
+        self.topic_cmd_legacy = f"{prefix}/{self.device_id}/cmd"
+        self.topic_cmd_wildcard = f"{prefix}/{self.device_id}/cmd/+"
+
+        self.executor = ThreadPoolExecutor(
+            max_workers=cfg["max_workers"],
+            thread_name_prefix="pc-worker",
+        )
+        self._stopping = False
+
+        client_id = f"pc_{self.device_id}_{socket.gethostname()}_{os.getpid()}"[:60]
+        transport = "websockets" if cfg["transport"] == "websockets" else "tcp"
+
+        if hasattr(mqtt, "CallbackAPIVersion"):
+            self.client = mqtt.Client(
+                callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+                client_id=client_id,
+                transport=transport,
+                protocol=mqtt.MQTTv311,
+            )
+        else:
+            self.client = mqtt.Client(
+                client_id=client_id,
+                transport=transport,
+                protocol=mqtt.MQTTv311,
+            )
+
+        if transport == "websockets":
+            self.client.ws_set_options(path=cfg["ws_path"])
+
+        self.client.username_pw_set(cfg["username"], cfg["password"])
+
+        ca_certs = cfg["ca_certs"] if cfg["ca_certs"] else None
+        self.client.tls_set(ca_certs=ca_certs, tls_version=ssl.PROTOCOL_TLS_CLIENT)
+        self.client.tls_insecure_set(False)
+
+        will_payload = json.dumps(
+            {"state": "offline", "device_id": self.device_id, "reason": "lwt"},
+            separators=(",", ":"),
+        )
+        self.client.will_set(self.topic_status, payload=will_payload, qos=1, retain=True)
+        self.client.reconnect_delay_set(min_delay=1, max_delay=30)
+
+        self.client.on_connect = self._on_connect
+        self.client.on_disconnect = self._on_disconnect
+        self.client.on_message = self._on_message
+
+    def _publish_json(self, topic: str, obj: Dict[str, Any], qos: int = 1, retain: bool = False) -> Any:
+        payload = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+        return self.client.publish(topic, payload=payload, qos=qos, retain=retain)
+
+    def _llm_ready(self) -> bool:
+        llm = self.cfg.get("llm", {})
+        return bool(llm.get("enabled") and llm.get("base_url") and llm.get("api_key") and llm.get("model"))
+
+    def _publish_status(self, state: str, reason: str = "") -> None:
+        st = self.sessions.stats()
+        info = self._publish_json(
+            self.topic_status,
+            {
+                "state": state,
+                "device_id": self.device_id,
+                "hostname": socket.gethostname(),
+                "ts": int(time.time()),
+                "reason": reason,
+                "llm_ready": self._llm_ready(),
+                "multi_client": True,
+                "sessions": st["session_count"],
+            },
+            qos=1,
+            retain=True,
+        )
+        if state == "offline":
+            try:
+                info.wait_for_publish(timeout=2.0)
+            except Exception:
+                pass
+
+    def _emit_progress(self, session: ClientSession, req_id: str, seq: int, stage: str, text: str, percent: int) -> None:
+        self._publish_json(
+            session.topic_progress,
+            {
+                "req_id": req_id,
+                "client_id": session.client_id,
+                "seq": seq,
+                "stage": stage,
+                "text": text,
+                "percent": max(0, min(100, int(percent))),
+                "ts": int(time.time()),
+            },
+            qos=1,
+            retain=False,
+        )
+
+    def _publish_resp(self, session: ClientSession, req_id: str, code: int, message: str, data: Dict[str, Any]) -> None:
+        self._publish_json(
+            session.topic_resp,
+            {
+                "req_id": req_id,
+                "client_id": session.client_id,
+                "ts": int(time.time()),
+                "code": code,
+                "msg": message,
+                "data": data,
+            },
+            qos=1,
+            retain=False,
+        )
+
+    def _send_file_chunks(
+        self,
+        session: ClientSession,
+        req_id: str,
+        file_meta: Dict[str, Any],
+        progress_seq_start: int = 90,
+    ) -> None:
+        file_path = Path(file_meta["path"])
+        raw_bytes = file_path.read_bytes()
+        max_bytes = int(self.cfg["max_file_mb"] * 1024 * 1024)
+        if len(raw_bytes) > max_bytes:
+            raise ValueError(
+                f"报告文件过大 ({round(len(raw_bytes) / 1024 / 1024, 2)} MB > {self.cfg['max_file_mb']} MB 上限)"
+            )
+
+        chunks = slice_file_chunks(raw_bytes, CHUNK_RAW_BYTES)
+        total = len(chunks)
+        for idx, b64_part in enumerate(chunks):
+            info = self._publish_json(
+                session.topic_file,
+                {
+                    "req_id": req_id,
+                    "client_id": session.client_id,
+                    "file_id": file_meta["file_id"],
+                    "filename": file_meta["filename"],
+                    "mime": file_meta["mime"],
+                    "format": file_meta.get("format", ""),
+                    "size": len(raw_bytes),
+                    "sha256": file_meta["sha256"],
+                    "chunk_idx": idx,
+                    "total_chunks": total,
+                    "data_b64": b64_part,
+                },
+                qos=1,
+                retain=False,
+            )
+            try:
+                info.wait_for_publish(timeout=5.0)
+            except Exception:
+                pass
+            pct = 90 + int(((idx + 1) / max(1, total)) * 9)
+            self._emit_progress(
+                session,
+                req_id,
+                progress_seq_start + idx,
+                "transfer",
+                f"正在回传 {file_meta['filename']} ({idx + 1}/{total})",
+                pct,
+            )
+            if total > 1:
+                time.sleep(0.02)
+
+    def _on_connect(self, client: Any, _userdata: Any, _flags: Any, reason_code: Any, *_extra: Any) -> None:
+        is_ok = (reason_code == 0) if isinstance(reason_code, int) else (not getattr(reason_code, "is_failure", False))
+        if not is_ok:
+            LOGGER.error("连接 Broker 被拒绝: reason_code=%s", reason_code)
+            return
+
+        LOGGER.info(
+            "已连接 Broker (%s:%s), 订阅多客户端指令主题: %s & %s",
+            self.cfg["broker_host"],
+            self.cfg["broker_port"],
+            self.topic_cmd_wildcard,
+            self.topic_cmd_legacy,
+        )
+        client.subscribe([(self.topic_cmd_wildcard, 1), (self.topic_cmd_legacy, 1)])
+        self._publish_status("online", "connected")
+
+    def _on_disconnect(self, _client: Any, _userdata: Any, *args: Any) -> None:
+        if self._stopping:
+            LOGGER.info("已主动断开连接")
+            return
+        LOGGER.warning("与 Broker 断开连接 (%s)，将按指数退避自动重连...", args)
+
+    def _on_message(self, _client: Any, _userdata: Any, msg: Any) -> None:
+        valid_topic, topic_cid = parse_cmd_topic(msg.topic, self.cfg["topic_prefix"], self.device_id)
+        if not valid_topic:
+            LOGGER.warning("忽略非法指令主题: %s", msg.topic)
+            return
+
+        session = self.sessions.get_or_create(topic_cid)
+        raw = msg.payload.decode("utf-8", errors="replace")
+        code, message, parsed, req_id = verify_request(
+            raw_payload=raw,
+            app_secret=session.app_secret,
+            replay_guard=session.replay_guard,
+            max_skew_sec=self.cfg["max_skew_sec"],
+            expected_client_id=topic_cid,
+        )
+        if code != 0 or parsed is None:
+            LOGGER.warning("指令被拒绝 client=%s code=%s msg=%s req_id=%s", session.client_id, code, message, req_id)
+            self._publish_resp(session, req_id, code, message, {})
+            return
+
+        # 每个客户端独立并发配额，防止单客户端洪峰拖垮其他客户端
+        if not session.try_acquire():
+            LOGGER.warning("客户端并发超限 client=%s req_id=%s", session.client_id, req_id)
+            self._publish_resp(session, req_id, 429, "too many concurrent tasks for this client", {})
+            return
+
+        self.executor.submit(self._execute_async, session, parsed)
+
+    def _execute_async(self, session: ClientSession, parsed: Dict[str, Any]) -> None:
+        req_id = parsed["req_id"]
+        action = parsed["action"]
+        params = parsed["params"]
+
+        try:
+            if action == "chat":
+                self._handle_chat_action(session, req_id, params)
+                return
+            if action == "history_list":
+                items = self.history.list_tasks(
+                    keyword=str(params.get("keyword", "")),
+                    limit=int(params.get("limit", 30)),
+                    client_id=session.client_id,
+                )
+                self._publish_resp(session, req_id, 0, "ok", {"items": items, "count": len(items)})
+                return
+            if action == "history_fetch_file":
+                self._handle_fetch_history_file(session, req_id, params)
+                return
+
+            handler = ACTION_HANDLERS.get(action)
+            if handler is None:
+                available = sorted(list(ACTION_HANDLERS.keys()) + ["chat", "history_list", "history_fetch_file"])
+                self._publish_resp(session, req_id, 404, f"unknown action: {action}", {"available": available})
+                return
+
+            result = handler(params)
+            LOGGER.info("指令执行成功 client=%s action=%s req_id=%s", session.client_id, action, req_id)
+            self._publish_resp(session, req_id, 0, "ok", result)
+        except Exception as exc:
+            LOGGER.exception("异步任务异常 client=%s action=%s req_id=%s", session.client_id, action, req_id)
+            self._emit_progress(session, req_id, 999, "error", f"执行失败: {exc}", 100)
+            self._publish_resp(session, req_id, 500, f"handler error: {exc}", {})
+        finally:
+            session.release()
+
+    def _handle_chat_action(self, session: ClientSession, req_id: str, params: Dict[str, Any]) -> None:
+        user_text = str(params.get("text", "")).strip()
+        output_format = str(params.get("output_format", "html")).strip().lower()
+        if output_format == "word":
+            output_format = "docx"
+        if output_format not in {"html", "pdf", "docx", "none"}:
+            output_format = "html"
+
+        seq_counter = {"n": 0}
+
+        def on_progress(stage: str, text: str, percent: int) -> None:
+            seq_counter["n"] += 1
+            self._emit_progress(session, req_id, seq_counter["n"], stage, text, percent)
+
+        reply_text, report, steps = session.mcp_bridge.handle_chat(user_text, emit_progress=on_progress)
+
+        file_meta: Optional[Dict[str, Any]] = None
+        if output_format != "none":
+            on_progress("export", f"正在生成 {output_format.upper()} 报告...", 88)
+            base_name = f"rpt_{time.strftime('%Y%m%d_%H%M%S')}_{req_id[:8]}"
+            file_meta = export_report(report, output_format, session.reports_dir, base_name)
+            self._send_file_chunks(session, req_id, file_meta, progress_seq_start=seq_counter["n"] + 1)
+
+        self.history.save_task(
+            req_id=req_id,
+            client_id=session.client_id,
+            user_text=user_text,
+            output_format=output_format,
+            status="ok",
+            reply_text=reply_text,
+            progress_logs=steps,
+            file_meta=file_meta,
+        )
+
+        on_progress("done", "全部处理完成", 100)
+        resp_data: Dict[str, Any] = {
+            "reply": reply_text,
+            "steps": steps,
+            "output_format": output_format,
+        }
+        if file_meta:
+            resp_data["file"] = {
+                "file_id": file_meta["file_id"],
+                "filename": file_meta["filename"],
+                "format": file_meta["format"],
+                "mime": file_meta["mime"],
+                "size": file_meta["size"],
+                "sha256": file_meta["sha256"],
+            }
+        LOGGER.info("对话指令完成 client=%s req_id=%s format=%s", session.client_id, req_id, output_format)
+        self._publish_resp(session, req_id, 0, "ok", resp_data)
+
+    def _handle_fetch_history_file(self, session: ClientSession, req_id: str, params: Dict[str, Any]) -> None:
+        file_id = str(params.get("file_id", "")).strip()
+        if not file_id:
+            self._publish_resp(session, req_id, 400, "missing file_id", {})
+            return
+        # 严格校验文件归属当前 client_id，杜绝跨客户端越权读取
+        rec = self.history.get_file_record(file_id, client_id=session.client_id)
+        if not rec or not rec.get("file_path") or not Path(rec["file_path"]).exists():
+            self._publish_resp(session, req_id, 404, f"file not found: {file_id}", {})
+            return
+
+        file_meta = {
+            "file_id": rec["file_id"],
+            "filename": rec["filename"],
+            "path": rec["file_path"],
+            "mime": rec["mime"],
+            "format": Path(rec["filename"]).suffix.lstrip("."),
+            "size": rec["file_size"],
+            "sha256": rec["sha256"],
+        }
+        self._send_file_chunks(session, req_id, file_meta, progress_seq_start=1)
+        self._publish_resp(
+            session,
+            req_id,
+            0,
+            "ok",
+            {
+                "file": {
+                    "file_id": file_meta["file_id"],
+                    "filename": file_meta["filename"],
+                    "format": file_meta["format"],
+                    "mime": file_meta["mime"],
+                    "size": file_meta["size"],
+                    "sha256": file_meta["sha256"],
+                }
+            },
+        )
+
+    def stop(self) -> None:
+        """优雅下线：先主动更新 offline 保留消息再断开。"""
+        if self._stopping:
+            return
+        self._stopping = True
+        LOGGER.info("正在优雅下线...")
+        try:
+            self._publish_status("offline", "shutdown")
+            self.client.disconnect()
+            self.executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+
+    def run(self) -> None:
+        """启动阻塞主循环（内置首次连接重试与断线自动重连）。"""
+        LOGGER.info(
+            "启动电脑端多客户端 MCP 守护进程 device_id=%s max_workers=%d per_client=%d llm_ready=%s",
+            self.device_id,
+            self.cfg["max_workers"],
+            self.cfg["per_client_concurrency"],
+            self._llm_ready(),
+        )
+        self.client.connect_async(
+            host=self.cfg["broker_host"],
+            port=self.cfg["broker_port"],
+            keepalive=self.cfg["keepalive"],
+        )
+        self.client.loop_forever(retry_first_connection=True)
+
+
+def main() -> int:
+    config_file = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("config.json")
+    try:
+        cfg = load_config(config_file)
+    except Exception as exc:
+        LOGGER.error("%s", exc)
+        return 1
+
+    agent = RemoteControlAgent(cfg)
+
+    def _handle_signal(_signum: int, _frame: Any) -> None:
+        agent.stop()
+
+    signal.signal(signal.SIGINT, _handle_signal)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _handle_signal)
+
+    try:
+        agent.run()
+    except KeyboardInterrupt:
+        agent.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

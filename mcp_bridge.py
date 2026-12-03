@@ -1,0 +1,772 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+本机秦岭站 MCP 联邦桥接与自然语言 AI 编排器。
+
+支持双引擎：
+1. 免 LLM 确定性快捷指令（零 API 费）：/巡检、/总览、/服务、/工具、/调用、/帮助。
+2. 自然语言 AI 模式（OpenAI 兼容 Chat Completions + Tool Calling）：
+   基于 httpx 在电脑端调用大模型，自动发现并调用 d:/qinling/mcp 下的 12 个官方 MCP 服务
+   与 6 个本地只读兜底工具，每步实时通过 emit_progress 向手机推送过程日志。
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import shlex
+import socket
+import sys
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from report_builder import ReportContent, ReportSection
+
+ProgressCallback = Callable[[str, str, int], None]
+
+
+def _noop_progress(_stage: str, _text: str, _percent: int) -> None:
+    return None
+
+
+def _truncate_json(obj: Any, max_chars: int = 8000) -> str:
+    text = json.dumps(obj, ensure_ascii=False, indent=2)
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars] + f"\n... (已截断，共 {len(text)} 字符)"
+
+
+class QinlingMCPBridge:
+    """进程内直连 d:/qinling/mcp 的轻量桥接器，支持免 LLM 指令与 LLM 智能编排。"""
+
+    def __init__(
+        self,
+        mcp_dir: str | Path = "d:/qinling/mcp",
+        mcp_config_path: str = "",
+        allow_control: bool = False,
+        llm_cfg: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        self.mcp_dir = Path(mcp_dir)
+        self.mcp_config_path = mcp_config_path.strip()
+        self.allow_control = bool(allow_control)
+        self.llm_cfg = llm_cfg or {}
+
+        self._loaded = False
+        self._load_error: Optional[str] = None
+        self._registry: Any = None
+        self._local_store: Dict[str, Any] = {}
+
+    def _ensure_loaded(self) -> None:
+        if self._loaded:
+            if self._load_error:
+                raise RuntimeError(self._load_error)
+            return
+
+        self._loaded = True
+        try:
+            mcp_dir_str = str(self.mcp_dir.resolve())
+            if not self.mcp_dir.exists():
+                raise FileNotFoundError(f"未找到本机 MCP 目录: {mcp_dir_str}")
+            if mcp_dir_str not in sys.path:
+                sys.path.insert(0, mcp_dir_str)
+
+            import config as mcp_config  # type: ignore
+            import hub as mcp_hub  # type: ignore
+            import local_store as mcp_local_store  # type: ignore
+
+            cfg_path = self.mcp_config_path or None
+            hub_cfg = mcp_config.load_hub_config(cfg_path)
+            # 按当前客户端会话独立覆写 allow_control，避免通过 os.environ 影响其他客户端
+            hub_cfg = dataclasses.replace(hub_cfg, allow_control=self.allow_control)
+            self._registry = mcp_hub.MCPHubRegistry(hub_cfg)
+            self._local_store = {
+                "get_station_overview": mcp_local_store.get_station_overview_data,
+                "list_databases": mcp_local_store.discover_sqlite_files,
+                "describe_database": mcp_local_store.describe_database_schema,
+                "query_database": mcp_local_store.query_readonly_database,
+                "get_model_summary": mcp_local_store.get_model_summary_data,
+                "list_analysis_files": mcp_local_store.list_analysis_files_data,
+            }
+        except Exception as exc:
+            self._load_error = f"加载本机 MCP 网关失败: {exc}"
+            raise RuntimeError(self._load_error) from exc
+
+    @property
+    def workspace_dir(self) -> Path:
+        self._ensure_loaded()
+        return self._registry.config.workspace_dir
+
+    # ==================== 直接 MCP 原子调用封装 ====================
+
+    def invoke_hub_tool(self, name: str, args: Optional[Dict[str, Any]] = None) -> Any:
+        """统一调用本机 MCP 联邦网关暴露的工具函数。"""
+        self._ensure_loaded()
+        params = args or {}
+
+        if name == "hub_list_services":
+            return {
+                "allow_control": self._registry.config.allow_control,
+                "workspace_dir": str(self._registry.config.workspace_dir),
+                "service_count": len(self._registry.config.services),
+                "services": self._registry.list_services(),
+                "fes_health_endpoints": dict(self._registry.config.fes_health_endpoints),
+            }
+        if name == "hub_health_check":
+            return self._registry.health_check(
+                services=params.get("services"),
+                timeout=max(0.5, min(float(params.get("timeout", 4.0)), 30.0)),
+                include_fes=bool(params.get("include_fes", True)),
+            )
+        if name == "hub_discover_tools":
+            return self._registry.discover_tools(
+                service=params.get("service"),
+                keyword=params.get("keyword"),
+                risk_level=params.get("risk_level"),
+                include_schema=bool(params.get("include_schema", False)),
+                refresh=bool(params.get("refresh", False)),
+                limit=int(params.get("limit", 60)),
+            )
+        if name == "hub_call_tool":
+            return self._registry.call_tool(
+                service=str(params["service"]),
+                tool_name=str(params["tool_name"]),
+                arguments=params.get("arguments") or {},
+                confirm_high_risk=bool(params.get("confirm_high_risk", False)),
+            )
+        if name == "get_station_overview":
+            return self._local_store["get_station_overview"](self.workspace_dir)
+        if name == "list_databases":
+            return self._local_store["list_databases"](self.workspace_dir)
+        if name == "describe_database":
+            return self._local_store["describe_database"](
+                self.workspace_dir,
+                str(params["db_path"]),
+                include_counts=bool(params.get("include_counts", False)),
+            )
+        if name == "query_database":
+            return self._local_store["query_database"](
+                self.workspace_dir,
+                str(params["db_path"]),
+                str(params["sql"]),
+                limit=int(params.get("limit", 50)),
+            )
+        if name == "get_model_summary":
+            return self._local_store["get_model_summary"](
+                self.workspace_dir,
+                keyword=params.get("keyword"),
+                limit=int(params.get("limit", 50)),
+            )
+        if name == "list_analysis_files":
+            return self._local_store["list_analysis_files"](
+                self.workspace_dir,
+                category=params.get("category"),
+                limit=int(params.get("limit", 100)),
+            )
+        raise ValueError(f"未知本机 MCP 网关工具: {name}")
+
+    # ==================== 统一对话入口（快捷指令 + LLM 自然语言） ====================
+
+    def handle_chat(
+        self,
+        user_text: str,
+        emit_progress: ProgressCallback = _noop_progress,
+    ) -> Tuple[str, ReportContent, List[str]]:
+        """
+        执行用户发来的聊天消息，返回 (简要回复文本, ReportContent, 过程日志列表)。
+        """
+        text = (user_text or "").strip()
+        steps: List[str] = []
+
+        def report_step(stage: str, msg: str, pct: int) -> None:
+            steps.append(f"[{pct:02d}%] {msg}")
+            emit_progress(stage, msg, pct)
+
+        report_step("received", f"收到指令: {text[:80]}", 5)
+
+        if not text or text in {"/帮助", "/help", "帮助", "help"}:
+            return self._cmd_help(steps, report_step)
+
+        # 1. 显式斜杠快捷指令（确定性、零 LLM 费用）
+        if text.startswith("/"):
+            return self._dispatch_slash(text, steps, report_step)
+
+        # 2. 已启用且配置了 API Key 时，走自然语言 LLM + MCP Tool-Calling 编排
+        if self._is_llm_ready():
+            return self._run_llm_agent(text, steps, report_step)
+
+        # 3. 未配置 LLM 时，做轻量关键词路由，让常见口语也能直接驱动本机 MCP
+        lower = text.lower()
+        if any(k in lower for k in ("巡检", "健康", "在线", "状态", "health")):
+            return self._cmd_health([], steps, report_step)
+        if any(k in lower for k in ("总览", "微电网", "设备", "数据库", "overview")):
+            return self._cmd_overview(steps, report_step)
+        if any(k in lower for k in ("服务", "模块", "service")):
+            return self._cmd_services(steps, report_step)
+        if any(k in lower for k in ("工具", "tool")):
+            return self._cmd_tools([], steps, report_step)
+
+        report_step("done", "未配置大模型 API，返回快捷指令引导", 100)
+        tip = (
+            "当前电脑端尚未配置大模型 API Key（llm.enabled=false），无法解析自由自然语言。\n"
+            "你可以：\n"
+            "1. 直接使用快捷指令：/巡检、/总览、/服务、/工具、/调用 <模块> <工具> <JSON>\n"
+            "2. 或在电脑端 config.json 的 llm 段填入 DeepSeek/通义千问/Ollama 接口以开启自然语言 AI 控 MCP。"
+        )
+        rep = ReportContent(
+            title="指令执行提示",
+            subtitle=socket.gethostname(),
+            summary=tip,
+            steps=steps,
+        )
+        return tip, rep, steps
+
+    def _dispatch_slash(
+        self,
+        text: str,
+        steps: List[str],
+        report_step: ProgressCallback,
+    ) -> Tuple[str, ReportContent, List[str]]:
+        try:
+            tokens = shlex.split(text)
+        except ValueError:
+            tokens = text.split()
+        cmd = tokens[0].lower()
+        rest = tokens[1:]
+
+        if cmd in {"/巡检", "/health"}:
+            return self._cmd_health(rest, steps, report_step)
+        if cmd in {"/总览", "/overview"}:
+            return self._cmd_overview(steps, report_step)
+        if cmd in {"/服务", "/services"}:
+            return self._cmd_services(steps, report_step)
+        if cmd in {"/工具", "/tools"}:
+            return self._cmd_tools(rest, steps, report_step)
+        if cmd in {"/调用", "/call"}:
+            return self._cmd_call(text, rest, steps, report_step)
+        if cmd in {"/帮助", "/help"}:
+            return self._cmd_help(steps, report_step)
+
+        msg = f"未识别的快捷指令: {cmd}，发送 /帮助 查看可用命令。"
+        report_step("error", msg, 100)
+        return msg, ReportContent(title="未知指令", summary=msg, steps=steps), steps
+
+    def _cmd_help(
+        self, steps: List[str], report_step: ProgressCallback
+    ) -> Tuple[str, ReportContent, List[str]]:
+        report_step("done", "已返回内置 MCP 指令清单", 100)
+        summary = (
+            "支持以下免 LLM 快捷指令（可直接选择导出 HTML / PDF / Word）：\n"
+            "• /巡检 [模块名] — 并发检测本机 12 个 MCP 模块与 FES 健康状态\n"
+            "• /总览 — 读取秦岭站工作区设备模型与 SQLite 数据库总览（离线可用）\n"
+            "• /服务 — 列出已注册的 12 个 MCP 业务模块及门禁开关\n"
+            "• /工具 [模块] [关键词] — 检索下游 MCP 工具目录及风险分级\n"
+            "• /调用 <模块> <工具名> [JSON参数] — 代理调用指定本机 MCP 工具\n"
+            "• 在 config.json 启用 llm 后，可直接语音或文字对话自动编排本机 MCP。"
+        )
+        sec = ReportSection(
+            heading="内置快捷指令清单",
+            table_headers=["指令", "说明", "示例"],
+            table_rows=[
+                ["/巡检", "全站或指定模块健康巡检", "/巡检 或 /巡检 scada agc"],
+                ["/总览", "工作区模型与业务库总览（离线可用）", "/总览"],
+                ["/服务", "列出已注册 MCP 模块与端口", "/服务"],
+                ["/工具", "检索下游工具列表与风险等级", "/工具 agc 或 /工具 forecast"],
+                ["/调用", "代理执行任意本机 MCP 工具", '/调用 scada get_summary {}'],
+            ],
+        )
+        rep = ReportContent(
+            title="秦岭站移动 MCP 控制台使用指南",
+            subtitle=socket.gethostname(),
+            summary=summary,
+            sections=[sec],
+            steps=steps,
+        )
+        return summary, rep, steps
+
+    def _cmd_services(
+        self, steps: List[str], report_step: ProgressCallback
+    ) -> Tuple[str, ReportContent, List[str]]:
+        report_step("tool_call", "读取本机 MCP 联邦服务注册表...", 35)
+        data = self.invoke_hub_tool("hub_list_services")
+        services = data.get("services", [])
+        rows = [
+            [
+                str(s.get("name", "")),
+                str(s.get("category", s.get("layer", ""))),
+                str(s.get("url", "")),
+                str(s.get("description", ""))[:60],
+            ]
+            for s in services
+        ]
+        summary = (
+            f"已注册 {len(services)} 个本机 MCP 模块，"
+            f"高危控机门禁 allow_control={data.get('allow_control')}。"
+        )
+        report_step("rendering", "整理服务目录报告...", 85)
+        rep = ReportContent(
+            title="秦岭站 MCP 服务注册目录",
+            subtitle=socket.gethostname(),
+            summary=summary,
+            metrics=[
+                ("模块总数", str(len(services))),
+                ("控机门禁", "开启" if data.get("allow_control") else "只读保护"),
+                ("工作区", str(data.get("workspace_dir", ""))),
+            ],
+            sections=[
+                ReportSection(
+                    heading="下游官方 Streamable HTTP MCP 服务端",
+                    table_headers=["模块名", "分层", "本地端点", "简介"],
+                    table_rows=rows,
+                )
+            ],
+            steps=steps,
+        )
+        return summary, rep, steps
+
+    def _cmd_health(
+        self, args: List[str], steps: List[str], report_step: ProgressCallback
+    ) -> Tuple[str, ReportContent, List[str]]:
+        targets = args if args else None
+        label = ", ".join(targets) if targets else "全部 12 个 MCP 模块与 FES"
+        report_step("tool_call", f"正在并发巡检 {label}...", 30)
+        res = self.invoke_hub_tool("hub_health_check", {"services": targets, "timeout": 4.0, "include_fes": True})
+        report_step("rendering", "巡检完成，正在汇总健康报告...", 75)
+
+        svc_items = res.get("services", [])
+        if isinstance(svc_items, dict):
+            svc_list = [{"name": k, **(v if isinstance(v, dict) else {"status": v})} for k, v in svc_items.items()]
+        else:
+            svc_list = svc_items
+
+        online_cnt = sum(1 for s in svc_list if s.get("healthy") or s.get("ok") or s.get("status") == "online")
+        total_cnt = len(svc_list)
+
+        rows: List[List[str]] = []
+        for s in svc_list:
+            ok = bool(s.get("healthy") or s.get("ok") or s.get("status") == "online")
+            latency = s.get("latency_ms")
+            rows.append([
+                str(s.get("service") or s.get("name") or ""),
+                "在线" if ok else "离线",
+                f"{latency} ms" if latency is not None else "—",
+                str(s.get("tool_count", "—")),
+                str(s.get("error") or s.get("url") or "正常")[:80],
+            ])
+
+        sections = [
+            ReportSection(
+                heading="MCP 业务模块健康状态",
+                table_headers=["模块", "状态", "延迟", "工具数", "端点/异常信息"],
+                table_rows=rows,
+            )
+        ]
+
+        fes_items = res.get("fes") or res.get("fes_services") or []
+        if isinstance(fes_items, dict):
+            fes_list = [{"name": k, **(v if isinstance(v, dict) else {"status": v})} for k, v in fes_items.items()]
+        else:
+            fes_list = fes_items
+        if fes_list:
+            fes_rows = [
+                [
+                    str(f.get("name", "")),
+                    "在线" if (f.get("healthy") or f.get("ok")) else "离线",
+                    str(f.get("status_code", "—")),
+                    str(f.get("url") or f.get("error") or "")[:80],
+                ]
+                for f in fes_list
+            ]
+            sections.append(
+                ReportSection(
+                    heading="FES 前置服务探测",
+                    table_headers=["服务", "状态", "HTTP", "端点/说明"],
+                    table_rows=fes_rows,
+                )
+            )
+
+        summary = f"全站健康巡检完成：MCP 在线 {online_cnt} / {total_cnt}。"
+        if online_cnt == 0:
+            summary += "（提示：当前下游业务服务未启动，仍可使用 /总览 查看本地离线模型与数据库）"
+
+        rep = ReportContent(
+            title="南极秦岭站 MCP 联邦健康巡检报告",
+            subtitle=socket.gethostname(),
+            summary=summary,
+            metrics=[
+                ("MCP 在线", f"{online_cnt} / {total_cnt}"),
+                ("FES 探测数", str(len(fes_list))),
+                ("主机名", socket.gethostname()),
+            ],
+            sections=sections,
+            steps=steps,
+        )
+        return summary, rep, steps
+
+    def _cmd_overview(
+        self, steps: List[str], report_step: ProgressCallback
+    ) -> Tuple[str, ReportContent, List[str]]:
+        report_step("tool_call", "读取本地秦岭站微电网模型与 SQLite 业务库总览...", 35)
+        overview = self.invoke_hub_tool("get_station_overview")
+        dbs = self.invoke_hub_tool("list_databases")
+        report_step("rendering", "整理工作区总览报告...", 80)
+
+        db_rows = [
+            [
+                str(d.get("relative_path") or d.get("path") or ""),
+                f"{round(float(d.get('size_bytes', 0)) / 1024, 1)} KB" if d.get("size_bytes") is not None else "—",
+                str(d.get("table_count", "—")),
+            ]
+            for d in (dbs if isinstance(dbs, list) else [])[:40]
+        ]
+
+        summary = (
+            f"秦岭站工作区离线总览读取完成：共发现 {len(dbs) if isinstance(dbs, list) else 0} 个 SQLite 业务库。"
+        )
+        rep = ReportContent(
+            title="秦岭站本地工作区总览报告",
+            subtitle=socket.gethostname(),
+            summary=summary,
+            metrics=[
+                ("业务数据库", str(len(dbs) if isinstance(dbs, list) else 0)),
+                ("工作区", str(self.workspace_dir)),
+            ],
+            sections=[
+                ReportSection(
+                    heading="工作区模型与运行摘要",
+                    code_block=_truncate_json(overview, 6000),
+                ),
+                ReportSection(
+                    heading="可查询 SQLite 数据库清单",
+                    table_headers=["数据库路径", "大小", "表数量"],
+                    table_rows=db_rows,
+                ),
+            ],
+            steps=steps,
+        )
+        return summary, rep, steps
+
+    def _cmd_tools(
+        self, args: List[str], steps: List[str], report_step: ProgressCallback
+    ) -> Tuple[str, ReportContent, List[str]]:
+        service = args[0] if len(args) >= 1 and args[0] != "*" else None
+        keyword = args[1] if len(args) >= 2 else None
+        report_step("tool_call", f"检索本机 MCP 工具目录 (service={service or 'all'}, kw={keyword or '-'})...", 35)
+        res = self.invoke_hub_tool(
+            "hub_discover_tools",
+            {"service": service, "keyword": keyword, "include_schema": False, "limit": 80},
+        )
+        tools = res.get("tools", [])
+        rows = [
+            [
+                str(t.get("service", "")),
+                str(t.get("name", "")),
+                str(t.get("risk_level", "readonly")),
+                str(t.get("description", ""))[:90],
+            ]
+            for t in tools
+        ]
+        summary = f"检索完成，共发现 {len(tools)} 个可用下游 MCP 工具。"
+        report_step("rendering", "生成工具目录表...", 85)
+        rep = ReportContent(
+            title="秦岭站 MCP 工具目录",
+            subtitle=f"service={service or 'all'}",
+            summary=summary,
+            metrics=[("匹配工具数", str(len(tools)))],
+            sections=[
+                ReportSection(
+                    heading="工具列表",
+                    table_headers=["模块", "工具名", "风险等级", "说明"],
+                    table_rows=rows,
+                )
+            ],
+            steps=steps,
+        )
+        return summary, rep, steps
+
+    def _cmd_call(
+        self, raw_text: str, args: List[str], steps: List[str], report_step: ProgressCallback
+    ) -> Tuple[str, ReportContent, List[str]]:
+        if len(args) < 2:
+            msg = "用法: /调用 <模块名> <工具名> [JSON参数]，例如: /调用 scada get_summary {}"
+            report_step("error", msg, 100)
+            return msg, ReportContent(title="参数不足", summary=msg, steps=steps), steps
+
+        service, tool_name = args[0], args[1]
+        # 从原文中提取第 3 段起的完整 JSON，避免 shlex 拆坏大括号
+        parts = raw_text.split(None, 3)
+        json_str = parts[3].strip() if len(parts) >= 4 else "{}"
+        confirm = False
+        if "--confirm" in json_str:
+            confirm = True
+            json_str = json_str.replace("--confirm", "").strip() or "{}"
+
+        try:
+            call_args = json.loads(json_str)
+            if not isinstance(call_args, dict):
+                raise ValueError("参数必须为 JSON 对象")
+        except Exception as exc:
+            msg = f"JSON 参数解析失败: {exc}"
+            report_step("error", msg, 100)
+            return msg, ReportContent(title="JSON 参数错误", summary=msg, steps=steps), steps
+
+        report_step("tool_call", f"正在调用本机 MCP: {service}.{tool_name} ...", 45)
+        res = self.invoke_hub_tool(
+            "hub_call_tool",
+            {
+                "service": service,
+                "tool_name": tool_name,
+                "arguments": call_args,
+                "confirm_high_risk": confirm,
+            },
+        )
+        report_step("rendering", "工具返回结果，正在生成报告...", 85)
+
+        summary = f"已完成调用 {service}.{tool_name}。"
+        if isinstance(res, dict) and res.get("blocked"):
+            summary = f"高危操作已触发安全门禁拦截: {res.get('reason') or res.get('message') or '需开启 allow_control 并附带 --confirm'}"
+
+        rep = ReportContent(
+            title=f"MCP 工具调用结果: {service}.{tool_name}",
+            subtitle=socket.gethostname(),
+            summary=summary,
+            sections=[
+                ReportSection(heading="请求参数", code_block=_truncate_json(call_args, 2000)),
+                ReportSection(heading="返回数据", code_block=_truncate_json(res, 10000)),
+            ],
+            steps=steps,
+        )
+        return summary, rep, steps
+
+    # ==================== 自然语言 LLM Tool-Calling 编排器 ====================
+
+    def _is_llm_ready(self) -> bool:
+        return bool(
+            self.llm_cfg.get("enabled")
+            and str(self.llm_cfg.get("base_url", "")).strip()
+            and str(self.llm_cfg.get("api_key", "")).strip()
+            and str(self.llm_cfg.get("model", "")).strip()
+        )
+
+    def _llm_tool_definitions(self) -> List[Dict[str, Any]]:
+        """构造给 OpenAI 兼容大模型的 MCP 联邦工具声明。"""
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": "hub_list_services",
+                    "description": "列出秦岭站 12 个已注册的本机 MCP 业务模块、端点地址和门禁开关。",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "hub_health_check",
+                    "description": "并发巡检秦岭站下游 12 个 MCP 模块及 FES 前置服务在线状态与延迟。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "services": {"type": "array", "items": {"type": "string"}},
+                            "timeout": {"type": "number", "default": 4.0},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "hub_discover_tools",
+                    "description": "按模块或关键词检索下游 MCP 工具清单与参数 schema。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "service": {"type": "string"},
+                            "keyword": {"type": "string"},
+                            "include_schema": {"type": "boolean", "default": False},
+                            "limit": {"type": "integer", "default": 40},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "hub_call_tool",
+                    "description": "调用指定下游模块的本机 MCP 工具（高危操作默认拦截）。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "service": {"type": "string"},
+                            "tool_name": {"type": "string"},
+                            "arguments": {"type": "object"},
+                            "confirm_high_risk": {"type": "boolean", "default": False},
+                        },
+                        "required": ["service", "tool_name"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_station_overview",
+                    "description": "[离线可用] 获取秦岭站本地工作区设备总览与数据库清单。",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_databases",
+                    "description": "[离线可用] 列出秦岭站所有可查询 SQLite 数据库。",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "query_database",
+                    "description": "[离线可用] 对指定 SQLite 数据库执行只读 SELECT 查询。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "db_path": {"type": "string"},
+                            "sql": {"type": "string"},
+                            "limit": {"type": "integer", "default": 50},
+                        },
+                        "required": ["db_path", "sql"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_model_summary",
+                    "description": "[离线可用] 读取秦岭站微电网模型摘要并按关键词检索量测点。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "keyword": {"type": "string"},
+                            "limit": {"type": "integer", "default": 50},
+                        },
+                    },
+                },
+            },
+        ]
+
+    def _run_llm_agent(
+        self,
+        user_text: str,
+        steps: List[str],
+        report_step: ProgressCallback,
+    ) -> Tuple[str, ReportContent, List[str]]:
+        import httpx
+
+        base_url = str(self.llm_cfg["base_url"]).rstrip("/")
+        api_key = str(self.llm_cfg["api_key"])
+        model = str(self.llm_cfg["model"])
+        max_turns = max(1, min(int(self.llm_cfg.get("max_turns", 6)), 12))
+        timeout_sec = float(self.llm_cfg.get("timeout_sec", 60))
+
+        messages: List[Dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    "你是南极秦岭站本地综合能源 MCP 运维助手。请优先调用工具获取真实运行数据，"
+                    "严禁编造数据。调用工具时保持高效，最终用清晰简洁的简体中文给出结论、关键数据与建议。"
+                ),
+            },
+            {"role": "user", "content": user_text},
+        ]
+        tools_schema = self._llm_tool_definitions()
+        tool_trace_rows: List[List[str]] = []
+        final_answer = ""
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+
+        with httpx.Client(timeout=timeout_sec) as client:
+            for turn in range(1, max_turns + 1):
+                pct = min(80, 15 + turn * 10)
+                report_step("thinking", f"第 {turn} 轮分析与规划（{model}）...", pct)
+
+                resp = client.post(
+                    f"{base_url}/chat/completions",
+                    headers=headers,
+                    json={
+                        "model": model,
+                        "messages": messages,
+                        "tools": tools_schema,
+                        "tool_choice": "auto",
+                        "temperature": 0.2,
+                    },
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                choice = body["choices"][0]
+                msg = choice["message"]
+                messages.append(msg)
+
+                tool_calls = msg.get("tool_calls") or []
+                if not tool_calls:
+                    final_answer = (msg.get("content") or "").strip() or "任务已执行完成。"
+                    break
+
+                for tc in tool_calls:
+                    fn_name = tc["function"]["name"]
+                    raw_args = tc["function"].get("arguments") or "{}"
+                    try:
+                        fn_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                    except Exception:
+                        fn_args = {}
+
+                    report_step("tool_call", f"调用本机 MCP: {fn_name}", min(85, pct + 5))
+                    try:
+                        tool_result = self.invoke_hub_tool(fn_name, fn_args)
+                        status_label = "成功"
+                    except Exception as exc:
+                        tool_result = {"error": str(exc)}
+                        status_label = f"异常: {exc}"
+
+                    tool_trace_rows.append([
+                        str(turn),
+                        fn_name,
+                        status_label,
+                        _truncate_json(fn_args, 160).replace("\n", " "),
+                    ])
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc["id"],
+                            "content": _truncate_json(tool_result, 6000),
+                        }
+                    )
+            else:
+                final_answer = "已达到最大工具调用轮数，以上为当前收集到的执行记录。"
+
+        report_step("rendering", "AI 分析完成，正在生成报告...", 90)
+        sections = [ReportSection(heading="分析结论", paragraphs=[final_answer])]
+        if tool_trace_rows:
+            sections.append(
+                ReportSection(
+                    heading="本机 MCP 调用轨迹",
+                    table_headers=["轮次", "工具名", "结果", "入参摘要"],
+                    table_rows=tool_trace_rows,
+                )
+            )
+
+        rep = ReportContent(
+            title=f"智能运维报告：{user_text[:28]}",
+            subtitle=f"{socket.gethostname()} · {model}",
+            summary=final_answer[:360] + ("..." if len(final_answer) > 360 else ""),
+            metrics=[
+                ("模型", model),
+                ("MCP 调用次数", str(len(tool_trace_rows))),
+                ("主机", socket.gethostname()),
+            ],
+            sections=sections,
+            steps=steps,
+        )
+        return final_answer, rep, steps

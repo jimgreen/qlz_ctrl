@@ -1,0 +1,31 @@
+{
+  "broker_host": "xxxxxxxx.ala.cn-hangzhou.emqxsl.cn",
+  "broker_port": 8883,
+  "transport": "tcp",
+  "ws_path": "/mqtt",
+  "username": "pc_agent",
+  "password": "CHANGE_ME_PC_PASSWORD",
+  "device_id": "pc01",
+  "topic_prefix": "ctrl",
+  "app_secret": "CHANGE_ME_STRONG_SHARED_SECRET_32CHARS",
+  "ca_certs": "",
+  "max_skew_sec": 60,
+  "keepalive": 30,
+  "max_file_mb": 5,
+  "max_workers": 12,
+  "per_client_concurrency": 2,
+  "clients": {},
+  "mcp": {
+    "mcp_dir": "d:/qinling/mcp",
+    "config_path": "",
+    "allow_control": false
+  },
+  "llm": {
+    "enabled": false,
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key": "",
+    "model": "deepseek-chat",
+    "max_turns": 6,
+    "timeout_sec": 60
+  }
+}

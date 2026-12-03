@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+远程控制与本机 MCP 移动对话原型全量自动化测试：
+1. HMAC-SHA256 验签、防伪造、防重放与过期拦截。
+2. 跨语言校验 index.html 中 canonicalJson / sha256BytesFallback / hmacSha256Hex 与 Python 逐字节一致。
+3. 本机 MCP 联邦桥接实测（/服务、/总览、/帮助 与实时过程日志回调）。
+4. HTML / PDF（无头 Edge/Chrome） / Word (.docx) 三格式报告真实导出与文件头校验。
+5. 48KB 文件分片与 Base64 + SHA-256 重组一致性。
+6. SQLite 历史留痕写入、关键词检索与附件查找。
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from mcp_bridge import QinlingMCPBridge
+from pc_agent import (
+    ClientSessionManager,
+    ReplayGuard,
+    build_sign_message,
+    canonical_json,
+    compute_hmac_sha256,
+    parse_cmd_topic,
+    slice_file_chunks,
+    verify_and_dispatch,
+)
+from report_builder import (
+    ReportContent,
+    ReportSection,
+    TaskHistoryStore,
+    export_report,
+    find_headless_browser,
+)
+
+
+PROTO_DIR = Path(__file__).resolve().parent
+
+
+class TestRemoteControlProto(unittest.TestCase):
+    def setUp(self) -> None:
+        self.secret = "test_shared_secret_9f8a7b6c5d4e3f2a"
+        self.guard = ReplayGuard(ttl_sec=120)
+        self.now = 1796275000
+
+    def _make_signed(self, req_id: str, ts: int, action: str, params: dict, secret: str | None = None) -> str:
+        sig = compute_hmac_sha256(secret or self.secret, req_id, ts, action, params)
+        return json.dumps(
+            {"req_id": req_id, "ts": ts, "action": action, "params": params, "sig": sig},
+            ensure_ascii=False,
+        )
+
+    def test_valid_actions(self) -> None:
+        raw_ping = self._make_signed("r-1", self.now, "ping", {"note": "你好"})
+        code, msg, data, req_id = verify_and_dispatch(raw_ping, self.secret, self.guard, now_ts=self.now)
+        self.assertEqual((code, msg, req_id), (0, "ok", "r-1"))
+        self.assertTrue(data["pong"])
+        self.assertEqual(data["echo_note"], "你好")
+
+        raw_sys = self._make_signed("r-2", self.now, "sys_info", {})
+        code, msg, data, _ = verify_and_dispatch(raw_sys, self.secret, self.guard, now_ts=self.now)
+        self.assertEqual((code, msg), (0, "ok"))
+        self.assertIn("hostname", data)
+
+    def test_security_guards(self) -> None:
+        forged = self._make_signed("r-safe", self.now, "ping", {}, secret="wrong_secret")
+        self.assertEqual(verify_and_dispatch(forged, self.secret, self.guard, now_ts=self.now)[0], 401)
+        valid = self._make_signed("r-safe", self.now, "ping", {})
+        self.assertEqual(verify_and_dispatch(valid, self.secret, self.guard, now_ts=self.now)[0], 0)
+        # 重放同一 req_id 拦截
+        self.assertEqual(verify_and_dispatch(valid, self.secret, self.guard, now_ts=self.now + 1)[0], 409)
+        # 过期时间戳拦截
+        expired = self._make_signed("r-old", self.now - 120, "ping", {})
+        self.assertEqual(verify_and_dispatch(expired, self.secret, self.guard, max_skew_sec=60, now_ts=self.now)[0], 403)
+
+    def test_mcp_bridge_local_commands_and_progress(self) -> None:
+        bridge = QinlingMCPBridge(mcp_dir="d:/qinling/mcp", allow_control=False, llm_cfg={"enabled": False})
+        events: list[tuple[str, str, int]] = []
+
+        def on_prog(stage: str, text: str, pct: int) -> None:
+            events.append((stage, text, pct))
+
+        reply, report, steps = bridge.handle_chat("/服务", emit_progress=on_prog)
+        self.assertIn("12", reply)
+        self.assertGreaterEqual(len(events), 2)
+        self.assertGreaterEqual(len(steps), 2)
+        self.assertTrue(report.sections and len(report.sections[0].table_rows) >= 10)
+
+        reply_ov, report_ov, _ = bridge.handle_chat("/总览", emit_progress=on_prog)
+        self.assertIn("SQLite", reply_ov)
+        self.assertTrue(report_ov.title)
+
+    def test_report_export_html_pdf_docx(self) -> None:
+        report = ReportContent(
+            title="秦岭站移动巡检测试报告",
+            subtitle="unit-test",
+            summary="全部测试指标正常，支持中文与表格导出。",
+            metrics=[("MCP 在线", "12 / 12"), ("耗时", "120 ms")],
+            sections=[
+                ReportSection(
+                    heading="模块状态表",
+                    paragraphs=["以下为自动生成的巡检明细："],
+                    table_headers=["模块", "状态", "延迟"],
+                    table_rows=[["scada", "在线", "12 ms"], ["agc", "在线", "18 ms"]],
+                    code_block='{"ok": true, "station": "秦岭站"}',
+                )
+            ],
+            steps=["[05%] 收到指令", "[50%] 执行巡检", "[100%] 完成"],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+
+            # 1) HTML
+            meta_html = export_report(report, "html", out_dir, "test_rpt")
+            html_bytes = Path(meta_html["path"]).read_bytes()
+            self.assertIn("秦岭站移动巡检测试报告".encode("utf-8"), html_bytes)
+            self.assertEqual(hashlib.sha256(html_bytes).hexdigest(), meta_html["sha256"])
+
+            # 2) Word (.docx)
+            meta_docx = export_report(report, "docx", out_dir, "test_rpt")
+            docx_bytes = Path(meta_docx["path"]).read_bytes()
+            self.assertTrue(docx_bytes.startswith(b"PK"))  # OOXML ZIP 头部
+            self.assertGreater(meta_docx["size"], 2000)
+
+            # 3) PDF（依赖本机 Edge/Chrome）
+            if find_headless_browser() is not None:
+                meta_pdf = export_report(report, "pdf", out_dir, "test_rpt")
+                pdf_bytes = Path(meta_pdf["path"]).read_bytes()
+                self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+                self.assertGreater(meta_pdf["size"], 1000)
+
+    def test_file_chunking_and_history_store(self) -> None:
+        raw = b"Qinling-Station-Report-" * 6000  # ~138KB，跨越 3 个 48KB 分片
+        chunks = slice_file_chunks(raw)
+        self.assertGreaterEqual(len(chunks), 3)
+        rebuilt = b"".join(base64.b64decode(c) for c in chunks)
+        self.assertEqual(rebuilt, raw)
+        self.assertEqual(hashlib.sha256(rebuilt).hexdigest(), hashlib.sha256(raw).hexdigest())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = TaskHistoryStore(Path(tmp) / "history.db")
+            db.save_task(
+                req_id="req-hist-1",
+                user_text="/巡检 scada",
+                output_format="html",
+                status="ok",
+                reply_text="巡检完成：在线 1/1",
+                progress_logs=["[05%] 收到指令", "[100%] 完成"],
+                file_meta={
+                    "file_id": "fid-001",
+                    "filename": "rpt.html",
+                    "path": str(Path(tmp) / "rpt.html"),
+                    "mime": "text/html; charset=utf-8",
+                    "size": 1234,
+                    "sha256": "abc123",
+                },
+            )
+            found = db.list_tasks(keyword="scada")
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]["file_id"], "fid-001")
+            rec = db.get_file_record("fid-001")
+            self.assertIsNotNone(rec)
+            self.assertEqual(rec["filename"], "rpt.html")
+
+    def test_multi_client_isolation_and_routing(self) -> None:
+        # 1) 主题路由解析与非法路径防御
+        self.assertEqual(parse_cmd_topic("ctrl/pc01/cmd", "ctrl", "pc01"), (True, None))
+        self.assertEqual(parse_cmd_topic("ctrl/pc01/cmd/phone_A", "ctrl", "pc01"), (True, "phone_A"))
+        self.assertEqual(parse_cmd_topic("ctrl/pc01/cmd/../evil", "ctrl", "pc01"), (False, None))
+        self.assertEqual(parse_cmd_topic("ctrl/pc01/other/phone_A", "ctrl", "pc01"), (False, None))
+
+        # 2) 独立会话、专属信箱、独立密钥、独立 allow_control 与并发配额互不干扰
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = {
+                "device_id": "pc01",
+                "topic_prefix": "ctrl",
+                "app_secret": self.secret,
+                "max_skew_sec": 60,
+                "per_client_concurrency": 1,
+                "clients": {
+                    "admin_phone": {"secret": "admin_only_secret_123456", "allow_control": True, "concurrency": 2},
+                    "guest_phone": {"allow_control": False, "concurrency": 1},
+                },
+                "mcp": {"mcp_dir": "d:/qinling/mcp", "config_path": "", "allow_control": False},
+                "llm": {"enabled": False},
+            }
+            mgr = ClientSessionManager(cfg, Path(tmp) / "reports")
+            s_admin = mgr.get_or_create("admin_phone")
+            s_guest = mgr.get_or_create("guest_phone")
+
+            self.assertEqual(s_admin.topic_resp, "ctrl/pc01/resp/admin_phone")
+            self.assertEqual(s_guest.topic_resp, "ctrl/pc01/resp/guest_phone")
+            self.assertEqual(s_admin.topic_file, "ctrl/pc01/file/admin_phone")
+            self.assertEqual(s_guest.topic_file, "ctrl/pc01/file/guest_phone")
+            self.assertNotEqual(s_admin.reports_dir, s_guest.reports_dir)
+            self.assertTrue(s_admin.allow_control)
+            self.assertFalse(s_guest.allow_control)
+            self.assertIsNot(s_admin.mcp_bridge, s_guest.mcp_bridge)
+
+            # 单客户端占满配额时，不影响另一个客户端获取配额
+            self.assertTrue(s_guest.try_acquire())
+            self.assertFalse(s_guest.try_acquire())  # guest 已满 1
+            self.assertTrue(s_admin.try_acquire())   # admin 独立不受影响
+            s_guest.release()
+            s_admin.release()
+
+            # 3) 跨客户端主题篡改与独立密钥拦截
+            msg_for_guest = self._make_signed(
+                "r-c1", self.now, "ping", {"client_id": "guest_phone"}, secret=self.secret
+            )
+            # 发到 guest 通道 -> 通过
+            code_ok, _, _, _ = verify_and_dispatch(
+                msg_for_guest, s_guest.app_secret, s_guest.replay_guard,
+                now_ts=self.now, expected_client_id="guest_phone",
+            )
+            self.assertEqual(code_ok, 0)
+
+            # 截获后重放到另一客户端通道（即便共享同一密钥）-> 403 client_id mismatch
+            s_other = mgr.get_or_create("other_phone")
+            code_mismatch, _, _, _ = verify_and_dispatch(
+                msg_for_guest, s_other.app_secret, s_other.replay_guard,
+                now_ts=self.now, expected_client_id="other_phone",
+            )
+            self.assertEqual(code_mismatch, 403)
+
+            # guest 密钥尝试访问 admin 独立密钥会话 -> 401
+            msg_wrong_secret = self._make_signed(
+                "r-c2", self.now, "ping", {"client_id": "admin_phone"}, secret=self.secret
+            )
+            code_401, _, _, _ = verify_and_dispatch(
+                msg_wrong_secret, s_admin.app_secret, s_admin.replay_guard,
+                now_ts=self.now, expected_client_id="admin_phone",
+            )
+            self.assertEqual(code_401, 401)
+
+            # 4) SQLite 历史与文件归属严格按 client_id 隔离
+            db = TaskHistoryStore(Path(tmp) / "history.db")
+            db.save_task(
+                req_id="req-a", client_id="admin_phone", user_text="/巡检", output_format="html",
+                status="ok", reply_text="admin ok", progress_logs=[],
+                file_meta={"file_id": "f-admin", "filename": "a.html", "path": "a.html", "mime": "text/html", "size": 10, "sha256": "aaa"},
+            )
+            db.save_task(
+                req_id="req-g", client_id="guest_phone", user_text="/总览", output_format="html",
+                status="ok", reply_text="guest ok", progress_logs=[],
+                file_meta={"file_id": "f-guest", "filename": "g.html", "path": "g.html", "mime": "text/html", "size": 10, "sha256": "ggg"},
+            )
+            self.assertEqual([x["req_id"] for x in db.list_tasks(client_id="admin_phone")], ["req-a"])
+            self.assertEqual([x["req_id"] for x in db.list_tasks(client_id="guest_phone")], ["req-g"])
+            self.assertIsNotNone(db.get_file_record("f-admin", client_id="admin_phone"))
+            self.assertIsNone(db.get_file_record("f-admin", client_id="guest_phone"))
+
+    def test_html_js_syntax_and_crypto_match_python(self) -> None:
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node not available for JS cross-check")
+
+        html = (PROTO_DIR / "index.html").read_text(encoding="utf-8")
+        js_body = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        syntax = subprocess.run(
+            [node_bin, "--input-type=commonjs", "--check"],
+            input=js_body,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+        )
+        self.assertEqual(syntax.returncode, 0, f"index.html JS 语法错误: {syntax.stderr}")
+
+        m_canon = re.search(r"function canonicalJson\(val\)\s*\{.*?\n    \}", html, re.S)
+        m_sha = re.search(r"function sha256BytesFallback\(data\)\s*\{.*?\n    \}", html, re.S)
+        m_hex = re.search(r"function bytesToHex\(bytes\)\s*\{.*?\n    \}", html, re.S)
+        m_shahex = re.search(r"async function sha256HexBytes\(bytes\)\s*\{.*?\n    \}", html, re.S)
+        m_hmac = re.search(r"async function hmacSha256Hex\(secret, message\)\s*\{.*?\n    \}", html, re.S)
+        for m in (m_canon, m_sha, m_hex, m_shahex, m_hmac):
+            self.assertIsNotNone(m)
+
+        params = {"text": "/巡检 秦岭站", "output_format": "pdf", "nested": [1, {"b": True, "a": None}]}
+        req_id = "req-chat-999"
+        ts = 1796276000
+        action = "chat"
+        py_canon = canonical_json(params)
+        py_sig = compute_hmac_sha256(self.secret, req_id, ts, action, params)
+        py_msg = build_sign_message(req_id, ts, action, params)
+        py_file_sha = hashlib.sha256("秦岭站PDF内容".encode("utf-8")).hexdigest()
+
+        js_script = f"""
+        const window = {{}};
+        {m_canon.group(0)}
+        {m_sha.group(0)}
+        {m_hex.group(0)}
+        {m_shahex.group(0)}
+        {m_hmac.group(0)}
+        (async () => {{
+          const params = {json.dumps(params, ensure_ascii=False)};
+          const canon = canonicalJson(params);
+          const msg = {json.dumps(req_id)} + "\\n" + {ts} + "\\n" + {json.dumps(action)} + "\\n" + canon;
+          const sigFallback = await hmacSha256Hex({json.dumps(self.secret)}, msg);
+          const fileSha = await sha256HexBytes(new TextEncoder().encode("秦岭站PDF内容"));
+          console.log(JSON.stringify({{ canon, msg, sigFallback, fileSha }}));
+        }})();
+        """
+        proc = subprocess.run(
+            [node_bin, "-e", js_script],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        out = json.loads(proc.stdout.strip())
+        self.assertEqual(out["canon"], py_canon)
+        self.assertEqual(out["msg"], py_msg)
+        self.assertEqual(out["sigFallback"], py_sig)
+        self.assertEqual(out["fileSha"], py_file_sha)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
