@@ -693,6 +693,170 @@
       .result-file-tag { max-width: 120px; }
       .grid-2 { grid-template-columns: 1fr; }
     }
+    /* ==================== 演示缩放、选中滑块、加载细线与只看结果实时横幅 ==================== */
+    html[data-scale="115"] { font-size: 115%; }
+    html[data-scale="130"] { font-size: 130%; }
+    html[data-scale="115"] .chat-feed, html[data-scale="115"] .step-row { font-size: 14px; }
+    html[data-scale="130"] .chat-feed, html[data-scale="130"] .step-row { font-size: 15.5px; }
+    .sb-indicator {
+      position: absolute;
+      left: 5px;
+      top: 0;
+      width: 3px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--accent);
+      pointer-events: none;
+      opacity: 0;
+      z-index: 2;
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), height 180ms ease, opacity 140ms ease;
+    }
+    .sb-hl {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-radius: 2px;
+      padding: 0 1px;
+    }
+    .sb-load-more {
+      width: 100%;
+      height: 28px;
+      margin-top: 2px;
+      border: var(--border);
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .sb-load-more:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .result-nav-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-right: 2px;
+    }
+    .result-nav-group .icon-btn {
+      width: 24px;
+      height: 24px;
+    }
+    .result-nav-group .icon-btn:disabled {
+      opacity: 0.35;
+      pointer-events: none;
+    }
+    .result-live-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      height: 26px;
+      padding: 0 10px;
+      background: color-mix(in srgb, var(--accent-soft) 72%, var(--bg-surface));
+      border-bottom: var(--border);
+      font-size: 11.5px;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: background 140ms ease;
+    }
+    .result-live-strip.show {
+      display: flex;
+    }
+    .result-live-strip:hover {
+      background: var(--accent-soft);
+    }
+    .result-live-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1;
+    }
+    .result-live-text {
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .result-live-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .result-live-pct {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+    }
+    .result-live-mini-track {
+      width: 68px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      overflow: hidden;
+    }
+    .result-live-mini-fill {
+      height: 100%;
+      width: 8%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 220ms ease;
+    }
+    .result-live-link {
+      font-size: 11px;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .result-load-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      z-index: 30;
+      background: transparent;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 180ms ease;
+    }
+    .result-load-bar.active {
+      opacity: 1;
+    }
+    .result-load-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--ok));
+      transition: width 160ms ease;
+    }
+    .result-skeleton {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 820px;
+      width: 100%;
+    }
+    .skel-line {
+      height: 12px;
+      border-radius: 6px;
+      background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-elevated) 50%, var(--bg-subtle) 75%);
+      background-size: 200% 100%;
+      animation: skelShimmer 1.2s ease-in-out infinite;
+    }
+    .skel-card {
+      height: 130px;
+      border-radius: var(--radius-card);
+      background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-elevated) 50%, var(--bg-subtle) 75%);
+      background-size: 200% 100%;
+      animation: skelShimmer 1.2s ease-in-out infinite;
+    }
+    @keyframes skelShimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
   </style>
 </head>
 <body>
@@ -782,6 +946,14 @@
               <option value="zh-CN">中文</option>
               <option value="en-US">English</option>
               <option value="ru-RU">Русский</option>
+            </select>
+          </div>
+          <div class="prefs-row">
+            <label for="scaleSelect" data-i18n="prefs.scale">显示缩放</label>
+            <select id="scaleSelect" class="ctrl-select">
+              <option value="100">100%</option>
+              <option value="115">115%</option>
+              <option value="130">130%</option>
             </select>
           </div>
         </div>
@@ -912,7 +1084,9 @@
             <input id="sbDateTo" class="sb-date-input" type="date" aria-label="End date" />
           </div>
         </div>
-        <div class="sb-list" id="sbList" role="listbox"></div>
+        <div class="sb-list" id="sbList" role="listbox">
+          <div class="sb-indicator" id="sbIndicator"></div>
+        </div>
         <div class="sidebar-resizer" id="sidebarResizer" data-i18n-title="resizer.tip" title="拖拽调整宽度，双击复位"></div>
       </aside>
 
@@ -937,11 +1111,30 @@
         <section class="pane" id="paneResultWrap">
           <div class="pane-head">
             <div class="pane-title">
+              <div class="result-nav-group">
+                <button id="btnResultPrev" class="icon-btn" type="button" data-i18n-title="btn.prevResult" title="上一份 (Alt+←)" aria-label="Previous Result" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                  </svg>
+                </button>
+                <button id="btnResultNext" class="icon-btn" type="button" data-i18n-title="btn.nextResult" title="下一份 (Alt+→)" aria-label="Next Result" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                  </svg>
+                </button>
+              </div>
               <span data-i18n="view.result">结果</span>
               <span id="badgeResult" class="tab-pill tab-pill-ok" style="display:none;"></span>
               <span class="result-file-tag" id="resultFileTag" title="">—</span>
             </div>
             <div class="row-gap">
+              <button id="btnResultPrint" class="icon-btn" type="button" style="display:none;" data-i18n-title="btn.print" title="打印 / 另存 PDF" aria-label="Print Result">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                  <rect x="6" y="14" width="12" height="8"></rect>
+                </svg>
+              </button>
               <button id="btnResultFullscreen" class="icon-btn" type="button" data-i18n-title="btn.resultFullscreen" title="结果全屏" aria-pressed="false">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="15 3 21 3 21 9"></polyline>
@@ -955,8 +1148,22 @@
               <button id="btnResultDownload" class="btn btn-sm btn-primary" type="button" style="display:none;" data-i18n="btn.download">下载</button>
             </div>
           </div>
-          <div class="result-viewport" id="resultViewport">
-            <div class="result-empty">—</div>
+          <div class="result-live-strip" id="resultLiveStrip" role="button" tabindex="0">
+            <div class="result-live-left">
+              <span class="step-ico active"><span class="step-dots"><i></i><i></i><i></i><i></i></span></span>
+              <span class="result-live-text" id="resultLiveText">—</span>
+            </div>
+            <div class="result-live-right">
+              <div class="result-live-mini-track"><div class="result-live-mini-fill" id="resultLiveFill"></div></div>
+              <span class="result-live-pct" id="resultLivePct">0%</span>
+              <span class="result-live-link" data-i18n="live.viewLog">看日志</span>
+            </div>
+          </div>
+          <div style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column;">
+            <div class="result-load-bar" id="resultLoadBar"><div class="result-load-fill" id="resultLoadFill"></div></div>
+            <div class="result-viewport" id="resultViewport">
+              <div class="result-empty">—</div>
+            </div>
           </div>
         </section>
       </main>
@@ -1184,7 +1391,9 @@
         "state.online": "在线", "state.offline": "离线", "state.unknown": "未知",
         "prog.working": "处理中", "prog.done": "已完成", "prog.failed": "失败", "prog.cancelled": "已中止", "prog.steps": "步", "prog.receiving": "接收中",
         "err.noMqttLib": "mqtt.js 未加载", "err.notConnected": "Broker 未连接", "err.cfgIncomplete": "请填写完整绑定参数与绑定手机 Client ID",
-        "err.badToken": "投屏口令无效", "err.noReadSecret": "缺少只读派生密钥，请重新从手机导出投屏口令", "err.shaMismatch": "文件校验失败 (SHA-256)"
+        "err.badToken": "投屏口令无效", "err.noReadSecret": "缺少只读派生密钥，请重新从手机导出投屏口令", "err.shaMismatch": "文件校验失败 (SHA-256)",
+        "prefs.scale": "显示缩放", "btn.prevResult": "上一份 (Alt+←)", "btn.nextResult": "下一份 (Alt+→)",
+        "btn.print": "打印 / 另存 PDF", "live.viewLog": "看日志", "sidebar.loadMore": "加载更多 ({n})"
       },
       "en-US": {
         "app.title": "Qinling MCP Read-Only Screen",
@@ -1228,7 +1437,9 @@
         "state.online": "Online", "state.offline": "Offline", "state.unknown": "Unknown",
         "prog.working": "Working", "prog.done": "Done", "prog.failed": "Failed", "prog.cancelled": "Stopped", "prog.steps": "steps", "prog.receiving": "Receiving",
         "err.noMqttLib": "mqtt.js not loaded", "err.notConnected": "Broker not connected", "err.cfgIncomplete": "Fill broker info and target Client ID",
-        "err.badToken": "Invalid binding token", "err.noReadSecret": "Missing read-only key; re-export from mobile", "err.shaMismatch": "SHA-256 mismatch"
+        "err.badToken": "Invalid binding token", "err.noReadSecret": "Missing read-only key; re-export from mobile", "err.shaMismatch": "SHA-256 mismatch",
+        "prefs.scale": "Display Scale", "btn.prevResult": "Previous (Alt+←)", "btn.nextResult": "Next (Alt+→)",
+        "btn.print": "Print / Save PDF", "live.viewLog": "Logs", "sidebar.loadMore": "Load more ({n})"
       },
       "ru-RU": {
         "app.title": "Экран Qinling MCP (Чтение)",
@@ -1272,7 +1483,9 @@
         "state.online": "Онлайн", "state.offline": "Офлайн", "state.unknown": "—",
         "prog.working": "В работе", "prog.done": "Готово", "prog.failed": "Ошибка", "prog.cancelled": "Остановлено", "prog.steps": "шаг.", "prog.receiving": "Приём",
         "err.noMqttLib": "mqtt.js не загружен", "err.notConnected": "Нет связи с брокером", "err.cfgIncomplete": "Заполните параметры привязки",
-        "err.badToken": "Некорректный токен", "err.noReadSecret": "Нет ключа чтения, экспортируйте токен заново", "err.shaMismatch": "Ошибка SHA-256"
+        "err.badToken": "Некорректный токен", "err.noReadSecret": "Нет ключа чтения, экспортируйте токен заново", "err.shaMismatch": "Ошибка SHA-256",
+        "prefs.scale": "Масштаб", "btn.prevResult": "Предыдущий (Alt+←)", "btn.nextResult": "Следующий (Alt+→)",
+        "btn.print": "Печать / PDF", "live.viewLog": "Журнал", "sidebar.loadMore": "Показать ещё ({n})"
       }
     };
 
@@ -1758,6 +1971,22 @@
     }
 
     const LIGHT_THEMES = new Set(["arctic-frost", "slate-daylight", "minimalist-light", "warm-paper", "bento-grid", "editorial"]);
+    const STORAGE_KEY_SCALE = `rc_screen_scale_v1_${activeSlot}`;
+    let currentScale = (() => {
+      const s = localStorage.getItem(STORAGE_KEY_SCALE) || "100";
+      return ["100", "115", "130"].includes(s) ? s : "100";
+    })();
+
+    function applyScale(scaleVal) {
+      const next = ["100", "115", "130"].includes(String(scaleVal)) ? String(scaleVal) : "100";
+      currentScale = next;
+      if (next === "100") document.documentElement.removeAttribute("data-scale");
+      else document.documentElement.setAttribute("data-scale", next);
+      localStorage.setItem(STORAGE_KEY_SCALE, next);
+      const sel = document.getElementById("scaleSelect");
+      if (sel) sel.value = next;
+      syncResultIframeTheme();
+    }
 
     function buildHostThemePayload() {
       const cs = getComputedStyle(document.documentElement);
@@ -1800,10 +2029,15 @@
       const radiusCard = g("--radius-card", "10px");
       const radiusBtn = g("--radius-btn", "6px");
       const shadowCard = g("--shadow-card", "none");
+      const fontSans = g("--font-sans", '"Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif');
+      const fontMono = g("--font-mono", '"JetBrains Mono", "Cascadia Code", Consolas, monospace');
+      const zoomCss = currentScale !== "100" ? `body { zoom: ${Number(currentScale) / 100}; }` : "";
 
       const cssText = `
         :root, html, html[data-theme] {
           color-scheme: ${isLight ? "light" : "dark"} !important;
+          --font-sans: ${fontSans} !important;
+          --font-mono: ${fontMono} !important;
           --bg-canvas: ${bgCanvas} !important;
           --bg-surface: ${bgSurface} !important;
           --bg-elevated: ${bgElevated} !important;
@@ -1853,7 +2087,12 @@
           --radius-btn: ${radiusBtn} !important;
           --shadow-card: ${shadowCard} !important;
         }
-        html, body { background: ${bgCanvas} !important; color: ${textPrimary} !important; }
+        html, body { background: ${bgCanvas} !important; color: ${textPrimary} !important; font-family: ${fontSans} !important; }
+        ${zoomCss}
+        ::-webkit-scrollbar { width: 7px; height: 7px; }
+        ::-webkit-scrollbar-track { background: ${bgCanvas}; }
+        ::-webkit-scrollbar-thumb { background: ${scrollThumb}; border-radius: 999px; }
+        ::-webkit-scrollbar-thumb:hover { background: ${scrollThumbHover}; }
         .doc-header h1, .card-title, .chart-title, .md-body h1, .md-body h3, .md-body h4, .md-body strong { color: ${mdHeading} !important; }
         .md-body p, .md-body li, .callout { color: ${textPrimary} !important; }
         .md-body code { background: ${mdCodeBg} !important; color: ${mdCodeFg} !important; }
@@ -1932,6 +2171,7 @@
         b.classList.toggle("active", b.getAttribute("data-view") === valid);
       });
       if (valid === "log" || valid === "split") scrollFeedBottom();
+      syncResultLiveStrip();
     }
 
     function setSyncPolicy(policy, applyImmediate = true) {
@@ -2170,6 +2410,108 @@
       } else {
         badgeRes.style.display = "none";
       }
+      syncResultLiveStrip();
+    }
+
+    const resultHtmlLru = new Map();
+    let activeRenderedResultKey = "";
+    let resultLoadHideTimer = null;
+
+    function getResultCacheKey(res) {
+      if (!res) return "";
+      if (res.fileRecord && res.fileRecord.file_id) return `f:${res.fileRecord.file_id}:${res.fileRecord.size || 0}:${res.showSource ? 1 : 0}`;
+      if (res.embeddedHtml) return `e:${res.reqId || ""}:${res.embeddedHtml.size || 0}:${res.showSource ? 1 : 0}`;
+      return `t:${res.reqId || ""}:${(res.text || "").length}:${res.title || ""}`;
+    }
+
+    function setResultLoadProgress(pct) {
+      const bar = document.getElementById("resultLoadBar");
+      const fill = document.getElementById("resultLoadFill");
+      if (!bar || !fill) return;
+      if (resultLoadHideTimer) { clearTimeout(resultLoadHideTimer); resultLoadHideTimer = null; }
+      if (pct <= 0) {
+        bar.classList.remove("active");
+        fill.style.width = "0%";
+        return;
+      }
+      const clamped = Math.max(4, Math.min(100, Math.round(pct)));
+      bar.classList.add("active");
+      fill.style.width = `${clamped}%`;
+      if (clamped >= 100) {
+        resultLoadHideTimer = setTimeout(() => { bar.classList.remove("active"); fill.style.width = "0%"; }, 280);
+      }
+    }
+
+    function showResultSkeleton(hintText = "") {
+      const vp = document.getElementById("resultViewport");
+      if (!vp) return;
+      const oldIframe = vp.querySelector("iframe.result-iframe");
+      if (oldIframe) { try { oldIframe.srcdoc = ""; } catch {} }
+      activeRenderedResultKey = "";
+      vp.innerHTML =
+        `<div class="result-skeleton">` +
+          `<div class="skel-line" style="width:42%;height:16px;"></div>` +
+          `<div class="skel-line" style="width:78%;"></div>` +
+          `<div class="skel-card"></div>` +
+          `<div class="skel-line" style="width:65%;"></div>` +
+          (hintText ? `<div style="font-size:12px;color:var(--text-secondary);font-family:var(--font-mono);">${escapeHtml(hintText)}</div>` : "") +
+        `</div>`;
+    }
+
+    // 「只看结果」或纯结果视图下，后台有任务运行时在结果区顶部展示超紧凑实时思考进度横幅
+    function syncResultLiveStrip() {
+      const strip = document.getElementById("resultLiveStrip");
+      if (!strip) return;
+      const working = state.messages.find((m) => m.role === "pc" && m.status === "working");
+      const stage = document.getElementById("mainStage");
+      const isResultOnlyPane = Boolean(stage && stage.classList.contains("mode-result"));
+      if (!working || !isResultOnlyPane) {
+        strip.classList.remove("show");
+        return;
+      }
+      const latest = working.logs && working.logs.length
+        ? parseProgressLine(working.logs[working.logs.length - 1]).text
+        : (working.promptText || t("prog.working"));
+      const pct = Math.max(5, Math.min(99, Number(working.percent) || 5));
+      const txtEl = document.getElementById("resultLiveText");
+      const pctEl = document.getElementById("resultLivePct");
+      const fillEl = document.getElementById("resultLiveFill");
+      if (txtEl) txtEl.textContent = latest;
+      if (pctEl) pctEl.textContent = `${pct}%`;
+      if (fillEl) fillEl.style.width = `${pct}%`;
+      strip.classList.add("show");
+    }
+
+    function updateResultNavButtons() {
+      const btnPrev = document.getElementById("btnResultPrev");
+      const btnNext = document.getElementById("btnResultNext");
+      if (!btnPrev || !btnNext) return;
+      const items = collectSidebarItems().items;
+      const idx = items.findIndex((it) => it.key === state.activeSidebarKey);
+      btnPrev.disabled = items.length <= 1 || idx <= 0;
+      btnNext.disabled = items.length <= 1 || idx < 0 || idx >= items.length - 1;
+    }
+
+    function stepResultItem(delta) {
+      const items = collectSidebarItems().items;
+      if (items.length === 0) return;
+      let idx = items.findIndex((it) => it.key === state.activeSidebarKey);
+      if (idx < 0) idx = 0;
+      else idx = idx + delta;
+      if (idx < 0 || idx >= items.length) return;
+      openSidebarItem(items[idx]);
+    }
+
+    function printActiveResult() {
+      const iframe = document.querySelector("#resultViewport iframe.result-iframe");
+      if (iframe && iframe.contentWindow) {
+        try {
+          iframe.contentWindow.focus();
+          iframe.contentWindow.print();
+          return;
+        } catch {}
+      }
+      window.print();
     }
 
     async function loadResultForMessage(msg, focusResult = false) {
@@ -2188,7 +2530,7 @@
       state.activeSidebarKey = msg.reqId || msg.id || "";
       await renderResultPane(state.currentResult);
       updateBadges();
-      renderHistorySidebar();
+      if (!syncSidebarSelectedDom(false)) renderHistorySidebar(false);
       if (focusResult && state.viewMode === "log") setViewMode("result");
     }
 
@@ -2210,21 +2552,28 @@
       return true;
     }
 
-    async function renderResultPane(res) {
-      revokeActiveBlobUrl();
+    async function renderResultPane(res, forceRerender = false) {
       const vp = document.getElementById("resultViewport");
       const tag = document.getElementById("resultFileTag");
       const modeBtn = document.getElementById("btnResultMode");
       const openBtn = document.getElementById("btnResultOpenExt");
+      const printBtn = document.getElementById("btnResultPrint");
       const dlBtn = document.getElementById("btnResultDownload");
 
       if (!res) {
+        revokeActiveBlobUrl();
+        const oldIframe = vp.querySelector("iframe.result-iframe");
+        if (oldIframe) { try { oldIframe.srcdoc = ""; } catch {} }
+        activeRenderedResultKey = "";
         vp.innerHTML = `<div class="result-empty">—</div>`;
         tag.textContent = "—"; tag.title = "";
         modeBtn.style.display = "none"; openBtn.style.display = "none"; dlBtn.style.display = "none";
+        if (printBtn) printBtn.style.display = "none";
+        updateResultNavButtons();
         return;
       }
 
+      const nextKey = getResultCacheKey(res);
       const rec = res.fileRecord;
       const meta = res.fileMeta;
       const embed = res.embeddedHtml;
@@ -2234,40 +2583,64 @@
         tag.textContent = `${rec.filename} (${formatBytes(rec.size)})`; tag.title = rec.filename;
         modeBtn.style.display = "none"; dlBtn.style.display = "inline-flex";
         openBtn.style.display = (fmt === "html" || fmt === "pdf") ? "inline-flex" : "none";
+        if (printBtn) printBtn.style.display = (fmt === "html" || fmt === "pdf") ? "inline-flex" : "none";
       } else if (embed) {
         tag.textContent = `${embed.filename} (${formatBytes(embed.size)})`; tag.title = embed.title;
         modeBtn.style.display = "inline-flex";
         modeBtn.textContent = res.showSource ? t("btn.viewRender") : t("btn.viewSource");
         openBtn.style.display = "inline-flex"; dlBtn.style.display = "inline-flex";
+        if (printBtn) printBtn.style.display = res.showSource ? "none" : "inline-flex";
       } else {
         tag.textContent = res.title || "—"; tag.title = res.title || "";
         modeBtn.style.display = "none"; dlBtn.style.display = "none"; openBtn.style.display = "none";
+        if (printBtn) printBtn.style.display = "none";
       }
 
+      updateResultNavButtons();
+      if (!forceRerender && nextKey && nextKey === activeRenderedResultKey && vp.childElementCount > 0) {
+        syncResultIframeTheme();
+        return;
+      }
+
+      revokeActiveBlobUrl();
+      const oldIframe = vp.querySelector("iframe.result-iframe");
+      if (oldIframe) { try { oldIframe.srcdoc = ""; } catch {} }
+      activeRenderedResultKey = nextKey;
       vp.innerHTML = "";
+
       if (rec && rec.blob && fmt === "html") {
+        setResultLoadProgress(38);
+        let htmlText = resultHtmlLru.get(nextKey);
+        if (typeof htmlText !== "string") {
+          htmlText = await rec.blob.text();
+          if (resultHtmlLru.size >= 5) resultHtmlLru.delete(resultHtmlLru.keys().next().value);
+          resultHtmlLru.set(nextKey, htmlText);
+        }
         const iframe = document.createElement("iframe");
         iframe.className = "result-iframe";
-        iframe.setAttribute("sandbox", "allow-scripts");
-        iframe.addEventListener("load", syncResultIframeTheme);
-        iframe.srcdoc = injectThemeIntoReportHtml(await rec.blob.text());
+        iframe.setAttribute("sandbox", "allow-scripts allow-modals");
+        iframe.addEventListener("load", () => { syncResultIframeTheme(); setResultLoadProgress(100); });
+        iframe.srcdoc = injectThemeIntoReportHtml(htmlText);
         vp.appendChild(iframe);
         return;
       }
       if (!rec && embed && !res.showSource) {
+        setResultLoadProgress(45);
         const iframe = document.createElement("iframe");
         iframe.className = "result-iframe";
-        iframe.setAttribute("sandbox", "allow-scripts");
-        iframe.addEventListener("load", syncResultIframeTheme);
+        iframe.setAttribute("sandbox", "allow-scripts allow-modals");
+        iframe.addEventListener("load", () => { syncResultIframeTheme(); setResultLoadProgress(100); });
         iframe.srcdoc = injectThemeIntoReportHtml(embed.html);
         vp.appendChild(iframe);
         return;
       }
       if (rec && rec.blob && fmt === "pdf") {
+        setResultLoadProgress(55);
         const pdfUrl = URL.createObjectURL(rec.blob);
         state.activeBlobUrl = pdfUrl;
         const iframe = document.createElement("iframe");
         iframe.className = "result-iframe";
+        iframe.addEventListener("load", () => setResultLoadProgress(100));
         iframe.src = pdfUrl;
         vp.appendChild(iframe);
         return;
@@ -2421,6 +2794,7 @@
           if (parsedLogs.length === 0 && m.status === "working") {
             const wRow = document.createElement("div");
             wRow.className = "step-row active";
+            wRow.dataset.placeholder = "1";
             wRow.innerHTML = `<span class="step-row-left">${stepIconSvg("active")}<span class="step-label">${escapeHtml(t("prog.working"))}</span></span>`;
             card.appendChild(wRow);
           } else {
@@ -2517,13 +2891,79 @@
       return row;
     }
 
+    // 高频进度流局部增量更新 + rAF 合批（避免大屏频繁整卡重建与选区丢失）
+    const pendingRowPatches = new Map();
+    let patchRafId = 0;
+
+    function tryIncrementalProgressPatch(existing, m) {
+      if (!existing || m.role !== "pc" || m.status !== "working") return false;
+      const pBox = existing.querySelector(".progress-box");
+      const stepCard = pBox ? pBox.querySelector(".step-card") : null;
+      if (!pBox || !stepCard) return false;
+      const steers = splitPromptSteers("", m.steers).steers;
+      if (steers.length !== stepCard.querySelectorAll(".step-sub-row").length) return false;
+      if (m.text || m.file) return false;
+
+      const titleTextEl = pBox.querySelector(".progress-title > span:last-child");
+      const latestTxt = m.logs && m.logs.length
+        ? parseProgressLine(m.logs[m.logs.length - 1]).text
+        : `${t("prog.working")} · ${m.percent || 5}%`;
+      if (titleTextEl) titleTextEl.textContent = latestTxt;
+
+      const barFill = pBox.querySelector(".progress-bar-fill");
+      if (barFill) barFill.style.width = `${m.percent || 5}%`;
+
+      const parsedLogs = (m.logs || []).map(parseProgressLine);
+      if (parsedLogs.length > 0) {
+        const subGroup = stepCard.querySelector(".step-sub-group");
+        const curRows = Array.from(stepCard.querySelectorAll(":scope > .step-row"));
+        if (curRows.length === 1 && curRows[0].dataset.placeholder === "1") {
+          curRows[0].remove();
+          curRows.length = 0;
+        }
+        if (curRows.length > parsedLogs.length) return false;
+        if (curRows.length > 0 && curRows.length < parsedLogs.length) {
+          const prevLast = curRows[curRows.length - 1];
+          prevLast.className = "step-row done";
+          const ico = prevLast.querySelector(".step-ico");
+          if (ico) ico.outerHTML = stepIconSvg("done");
+        }
+        for (let i = curRows.length; i < parsedLogs.length; i++) {
+          const step = parsedLogs[i];
+          const st = i === parsedLogs.length - 1 ? "active" : "done";
+          const el = document.createElement("div");
+          el.className = `step-row ${st}`;
+          el.innerHTML = `<span class="step-row-left">${stepIconSvg(st)}<span class="step-label" title="${escapeHtml(step.text)}">${escapeHtml(step.text)}</span></span>${step.time ? `<span class="step-time">${escapeHtml(step.time)}</span>` : ""}`;
+          if (subGroup) stepCard.insertBefore(el, subGroup);
+          else stepCard.appendChild(el);
+        }
+      }
+      return true;
+    }
+
+    function flushScheduledRowPatches() {
+      patchRafId = 0;
+      const entries = Array.from(pendingRowPatches.values());
+      pendingRowPatches.clear();
+      entries.forEach(({ msg, autoScroll }) => patchMessageRow(msg, autoScroll));
+    }
+
+    function schedulePatchMessageRow(m, autoScroll = false) {
+      if (!m || !m.id) return;
+      const prev = pendingRowPatches.get(m.id);
+      pendingRowPatches.set(m.id, { msg: m, autoScroll: Boolean(autoScroll || (prev && prev.autoScroll)) });
+      if (!patchRafId) patchRafId = requestAnimationFrame(flushScheduledRowPatches);
+    }
+
     function patchMessageRow(m, autoScroll = false) {
       const feed = document.getElementById("chatFeed");
       if (!feed || !m || !m.id) return renderChatFeed(autoScroll);
       const existing = Array.from(feed.children).find((el) => el.dataset && el.dataset.msgId === m.id);
       if (!existing) return renderChatFeed(autoScroll);
       const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
-      existing.replaceWith(buildMessageRow(m));
+      if (!tryIncrementalProgressPatch(existing, m)) {
+        existing.replaceWith(buildMessageRow(m));
+      }
       updateBadges();
       if (autoScroll || atBottom) scrollFeedBottom();
       else updateScrollBottomBtn();
@@ -2628,10 +3068,11 @@
       pcMsg.collapsed = false;
       schedulePutMsg(pcMsg, 600);
       if (created) renderChatFeed(true);
-      else patchMessageRow(pcMsg, true);
+      else schedulePatchMessageRow(pcMsg, true);
       // 手机端发起任务进入思考与执行阶段：单屏/窄屏自动切至日志页展示思考过程，宽屏分屏左栏自动贴底跟踪
       if (pcMsg.status === "working") {
         syncViewFromMobile("log");
+        syncResultLiveStrip();
       }
     }
 
@@ -2664,6 +3105,7 @@
       }
       bufObj.updatedAt = nowMs;
       bufObj.chunks.set(pkt.chunk_idx, pkt.data_b64 || "");
+      setResultLoadProgress(Math.round((bufObj.chunks.size / Math.max(1, bufObj.total)) * 95));
 
       const msg = state.messages.find((m) => m.role === "pc" && m.reqId === pkt.req_id) || null;
       if (msg) {
@@ -2673,9 +3115,10 @@
           receiving: bufObj.chunks.size < bufObj.total,
           receivedChunks: bufObj.chunks.size, totalChunks: bufObj.total, cached: false
         };
-        patchMessageRow(msg, false);
+        schedulePatchMessageRow(msg, false);
       }
       if (bufObj.chunks.size < bufObj.total) return;
+      setResultLoadProgress(100);
 
       const parts = []; let totalLen = 0;
       for (let i = 0; i < bufObj.total; i++) {
@@ -3012,8 +3455,67 @@
       return s;
     }
 
+    const briefCache = new Map();
+    const SB_PAGE_SIZE = 60;
+    let sbVisibleLimit = SB_PAGE_SIZE;
+
     function stripMdBrief(str) {
-      return String(str || "").replace(/```[\s\S]*?```/g, " ").replace(/[#>*_`~|\-]+/g, " ").replace(/\s+/g, " ").trim();
+      const raw = String(str || "");
+      if (!raw) return "";
+      const cKey = raw.length <= 80 ? raw : `${raw.length}:${raw.slice(0, 48)}:${raw.slice(-24)}`;
+      if (briefCache.has(cKey)) return briefCache.get(cKey);
+      const out = raw.replace(/```[\s\S]*?```/g, " ").replace(/[#>*_`~|\-]+/g, " ").replace(/\s+/g, " ").trim();
+      if (briefCache.size >= 400) briefCache.delete(briefCache.keys().next().value);
+      briefCache.set(cKey, out);
+      return out;
+    }
+
+    function highlightKwHtml(text, kw) {
+      const raw = String(text || "");
+      if (!kw) return escapeHtml(raw);
+      const escKw = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      try {
+        const re = new RegExp(`(${escKw})`, "gi");
+        return raw.split(re).map((part, idx) => (
+          idx % 2 === 1 ? `<mark class="sb-hl">${escapeHtml(part)}</mark>` : escapeHtml(part)
+        )).join("");
+      } catch {
+        return escapeHtml(raw);
+      }
+    }
+
+    function syncSidebarIndicator(instant = false) {
+      const listEl = document.getElementById("sbList");
+      const indEl = document.getElementById("sbIndicator");
+      if (!listEl || !indEl) return;
+      const activeEl = listEl.querySelector(".sb-item.is-selected");
+      if (!activeEl) { indEl.style.opacity = "0"; return; }
+      const listRect = listEl.getBoundingClientRect();
+      const itemRect = activeEl.getBoundingClientRect();
+      const y = itemRect.top - listRect.top + listEl.scrollTop + 6;
+      const h = Math.max(16, itemRect.height - 12);
+      if (instant) indEl.style.transition = "none";
+      indEl.style.transform = `translate3d(0, ${Math.round(y)}px, 0)`;
+      indEl.style.height = `${Math.round(h)}px`;
+      indEl.style.opacity = "1";
+      if (instant) { indEl.getBoundingClientRect(); indEl.style.transition = ""; }
+    }
+
+    function syncSidebarSelectedDom(instantIndicator = false) {
+      const listEl = document.getElementById("sbList");
+      if (!listEl) return false;
+      const cards = listEl.querySelectorAll(".sb-item[data-item-key]");
+      if (!cards.length) return false;
+      let matched = false;
+      cards.forEach((c) => {
+        const isSel = c.dataset.itemKey === state.activeSidebarKey;
+        if (isSel) matched = true;
+        c.classList.toggle("is-selected", isSel);
+        c.setAttribute("aria-selected", String(isSel));
+      });
+      requestAnimationFrame(() => syncSidebarIndicator(instantIndicator));
+      updateResultNavButtons();
+      return matched;
     }
 
     function collectSidebarItems() {
@@ -3141,16 +3643,24 @@
 
     async function openSidebarItem(item) {
       state.activeSidebarKey = item.key;
-      renderHistorySidebar();
+      if (!syncSidebarSelectedDom(false)) renderHistorySidebar(false);
       if (item.msg) {
         if (item.msg.file && item.msg.file.file_id && !item.msg.file.cached && !item.msg.file.receiving) {
+          if (state.viewMode === "log") setViewMode("result");
+          showResultSkeleton(`${t("prog.receiving")} ${item.msg.file.filename || ""}...`);
+          setResultLoadProgress(12);
           requestScreenFile(item.msg.file.file_id, { msgId: item.msg.id, fallbackText: item.msg.text || "", title: item.prompt });
         } else {
           await loadResultForMessage(item.msg, true);
         }
       } else if (item.file && item.file.file_id) {
         const ok = await loadResultByFileId(item.file.file_id, item.remote?.reply_text || "", item.prompt);
-        if (!ok) requestScreenFile(item.file.file_id, { fallbackText: item.remote?.reply_text || "", title: item.prompt });
+        if (!ok) {
+          if (state.viewMode === "log") setViewMode("result");
+          showResultSkeleton(`${t("prog.receiving")} ${item.file.filename || ""}...`);
+          setResultLoadProgress(12);
+          requestScreenFile(item.file.file_id, { fallbackText: item.remote?.reply_text || "", title: item.prompt });
+        }
       } else if (item.remote) {
         const embed = extractEmbeddedHtml(item.remote.reply_text || "");
         state.currentResult = {
@@ -3187,31 +3697,47 @@
       menu.style.top = `${Math.max(8, Math.min(e.clientY, window.innerHeight - (menu.offsetHeight || 110) - 8))}px`;
     }
 
-    function renderHistorySidebar() {
+    function renderHistorySidebar(instantIndicator = false) {
       const listEl = document.getElementById("sbList");
       const countEl = document.getElementById("sbCount");
       if (!listEl) return;
       const { items, total } = collectSidebarItems();
+      const kw = (document.getElementById("sbSearchInput")?.value || "").trim();
       if (countEl) countEl.textContent = items.length === total ? String(total) : `${items.length}/${total}`;
       const resetBtn = document.getElementById("btnSbResetFilter");
       if (resetBtn) {
-        const active = Boolean((document.getElementById("sbSearchInput")?.value || "").trim() || (document.getElementById("sbTimeFilter")?.value || "all") !== "all" || (document.getElementById("sbStatusFilter")?.value || "all") !== "all");
+        const active = Boolean(kw || (document.getElementById("sbTimeFilter")?.value || "all") !== "all" || (document.getElementById("sbStatusFilter")?.value || "all") !== "all");
         resetBtn.classList.toggle("show", active);
       }
 
+      let indEl = document.getElementById("sbIndicator");
       listEl.innerHTML = "";
+      if (!indEl) {
+        indEl = document.createElement("div");
+        indEl.id = "sbIndicator";
+        indEl.className = "sb-indicator";
+      }
+      listEl.appendChild(indEl);
+
       if (items.length === 0) {
         const empty = document.createElement("div");
         empty.className = "sb-empty"; empty.textContent = t("sidebar.empty");
         listEl.appendChild(empty);
+        syncSidebarIndicator(true);
+        updateResultNavButtons();
         return;
       }
 
+      const activeIdx = items.findIndex((it) => it.key === state.activeSidebarKey);
+      const limit = Math.max(sbVisibleLimit, activeIdx >= 0 ? activeIdx + 10 : SB_PAGE_SIZE);
+      const visibleItems = items.slice(0, limit);
       const frag = document.createDocumentFragment();
-      items.forEach((item) => {
+      visibleItems.forEach((item) => {
         const card = document.createElement("div");
         card.className = "sb-item" + (state.activeSidebarKey === item.key ? " is-selected" : "");
+        card.dataset.itemKey = item.key;
         card.setAttribute("role", "option"); card.setAttribute("tabindex", "0");
+        card.setAttribute("aria-selected", String(state.activeSidebarKey === item.key));
         let badgeCls = "sb-badge", badgeTxt = item.fmt.toUpperCase();
         if (item.status === "working") { badgeCls += " sb-badge-work"; badgeTxt = t("prog.working"); }
         else if (item.status === "error" || item.status === "cancelled") { badgeCls += " sb-badge-err"; badgeTxt = item.status === "cancelled" ? t("prog.cancelled") : t("prog.failed"); }
@@ -3219,10 +3745,10 @@
         else if (item.fmt === "pdf") badgeCls += " sb-badge-pdf";
         else if (item.fmt === "docx") badgeCls += " sb-badge-docx";
 
-        const steersHtml = item.steers.length ? `<div class="sb-item-steers">${item.steers.map((s) => `<div class="sb-item-steer"><span class="sb-item-steer-mark">↳</span>${escapeHtml(s)}</div>`).join("")}</div>` : "";
+        const steersHtml = item.steers.length ? `<div class="sb-item-steers">${item.steers.map((s) => `<div class="sb-item-steer"><span class="sb-item-steer-mark">↳</span>${highlightKwHtml(s, kw)}</div>`).join("")}</div>` : "";
         const delHtml = item.status === "working" ? "" : `<button class="sb-item-del" type="button" title="${escapeHtml(t("sidebar.deleteItem"))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg></button>`;
 
-        card.innerHTML = `<div class="sb-item-head"><div class="sb-item-q">${escapeHtml(item.prompt)}</div>${delHtml}</div>${steersHtml}<div class="sb-item-ans">${escapeHtml(item.brief)}</div><div class="sb-item-meta"><span>${escapeHtml(item.timeLabel)}</span><span class="${badgeCls}">${escapeHtml(badgeTxt)}</span></div>`;
+        card.innerHTML = `<div class="sb-item-head"><div class="sb-item-q">${highlightKwHtml(item.prompt, kw)}</div>${delHtml}</div>${steersHtml}<div class="sb-item-ans">${highlightKwHtml(item.brief, kw)}</div><div class="sb-item-meta"><span>${escapeHtml(item.timeLabel)}</span><span class="${badgeCls}">${escapeHtml(badgeTxt)}</span></div>`;
         const delBtn = card.querySelector(".sb-item-del");
         if (delBtn) {
           delBtn.addEventListener("click", (ev) => {
@@ -3234,7 +3760,20 @@
         card.addEventListener("contextmenu", (ev) => openContextMenu(ev, item));
         frag.appendChild(card);
       });
+      if (items.length > visibleItems.length) {
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "sb-load-more";
+        moreBtn.textContent = t("sidebar.loadMore").replace("{n}", String(items.length - visibleItems.length));
+        moreBtn.addEventListener("click", () => {
+          sbVisibleLimit += SB_PAGE_SIZE;
+          renderHistorySidebar(true);
+        });
+        frag.appendChild(moreBtn);
+      }
       listEl.appendChild(frag);
+      updateResultNavButtons();
+      requestAnimationFrame(() => syncSidebarIndicator(instantIndicator));
     }
 
     /* ==================== 9. 侧栏、分栏持久化与弹窗事件 ==================== */
@@ -3640,6 +4179,16 @@
 
       document.getElementById("themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
       document.getElementById("langSelect").addEventListener("change", (e) => { currentLang = e.target.value; localStorage.setItem(STORAGE_KEY_LANG, currentLang); applyI18n(); });
+      document.getElementById("scaleSelect").addEventListener("change", (e) => applyScale(e.target.value));
+      document.getElementById("btnResultPrev").addEventListener("click", () => stepResultItem(-1));
+      document.getElementById("btnResultNext").addEventListener("click", () => stepResultItem(1));
+      document.getElementById("btnResultPrint").addEventListener("click", printActiveResult);
+      const liveStrip = document.getElementById("resultLiveStrip");
+      if (liveStrip) {
+        const openLiveLog = () => { setViewMode(window.innerWidth > 900 ? "split" : "log", false); scrollFeedBottom(); };
+        liveStrip.addEventListener("click", openLiveLog);
+        liveStrip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openLiveLog(); } });
+      }
       document.getElementById("btnShareQr").addEventListener("click", () => openQrModal(false));
       document.getElementById("metricTargetItem").addEventListener("click", () => openQrModal(true));
       document.getElementById("btnImmersiveSidebar").addEventListener("click", () => setSidebarOpen(!sbState.open));
@@ -3757,19 +4306,62 @@
         });
       });
       document.addEventListener("keydown", (e) => {
-        if (e.key !== "Escape") return;
-        setPrefsOpen(false); setActionMenuOpen(false); closeContextMenu();
-        if (document.getElementById("confirmModal").classList.contains("open")) closeConfirmModal();
-        else if (document.getElementById("qrModal").classList.contains("open")) closeQrModal();
-        else if (document.getElementById("bindModal").classList.contains("open")) document.getElementById("bindModal").classList.remove("open");
-        else if (document.body.classList.contains("is-immersive-fs")) exitAllFullscreen();
-        else if (sbState.open && isSidebarFloatingEffective()) setSidebarOpen(false);
+        if (e.key === "Escape") {
+          setPrefsOpen(false); setActionMenuOpen(false); closeContextMenu();
+          if (document.getElementById("confirmModal").classList.contains("open")) closeConfirmModal();
+          else if (document.getElementById("qrModal").classList.contains("open")) closeQrModal();
+          else if (document.getElementById("bindModal").classList.contains("open")) document.getElementById("bindModal").classList.remove("open");
+          else if (document.body.classList.contains("is-immersive-fs")) exitAllFullscreen();
+          else if (sbState.open && isSidebarFloatingEffective()) setSidebarOpen(false);
+          return;
+        }
+        if (document.querySelector(".modal-mask.open")) return;
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+        const isEditing = tag === "input" || tag === "select" || (e.target && e.target.isContentEditable);
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          setSidebarOpen(true);
+          const inp = document.getElementById("sbSearchInput");
+          if (inp) { inp.focus(); inp.select(); }
+          return;
+        }
+        if (e.altKey && !e.ctrlKey && !e.metaKey) {
+          if (e.key === "1") { e.preventDefault(); setViewMode("split"); return; }
+          if (e.key === "2") { e.preventDefault(); setViewMode("result"); return; }
+          if (e.key === "3") { e.preventDefault(); setViewMode("log"); return; }
+          if (e.key === "ArrowLeft") { e.preventDefault(); stepResultItem(-1); return; }
+          if (e.key === "ArrowRight") { e.preventDefault(); stepResultItem(1); return; }
+        }
+        if (!isEditing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          const scales = ["100", "115", "130"];
+          if (e.key === "]") { const i = scales.indexOf(currentScale); if (i < scales.length - 1) applyScale(scales[i + 1]); }
+          else if (e.key === "[") { const i = scales.indexOf(currentScale); if (i > 0) applyScale(scales[i - 1]); }
+        }
       });
+
+      // 移动端边缘滑动手势：左边缘右滑打开历史侧栏，侧栏内左滑关闭
+      let sx = 0, sy = 0, tracking = false, fromEdge = false;
+      document.addEventListener("touchstart", (e) => {
+        if (!e.touches || e.touches.length !== 1 || document.querySelector(".modal-mask.open")) return;
+        const t0 = e.touches[0];
+        sx = t0.clientX; sy = t0.clientY;
+        fromEdge = !sbState.open && sx <= 28;
+        tracking = fromEdge || (sbState.open && isSidebarFloatingEffective());
+      }, { passive: true });
+      document.addEventListener("touchend", (e) => {
+        if (!tracking || !e.changedTouches || !e.changedTouches.length) return;
+        tracking = false;
+        const t1 = e.changedTouches[0];
+        const dx = t1.clientX - sx, dy = Math.abs(t1.clientY - sy);
+        if (dy > 56) return;
+        if (fromEdge && dx > 60) setSidebarOpen(true);
+        else if (!fromEdge && sbState.open && isSidebarFloatingEffective() && dx < -60) setSidebarOpen(false);
+      }, { passive: true });
 
       document.getElementById("btnResultMode").addEventListener("click", () => {
         if (state.currentResult && state.currentResult.embeddedHtml) {
           state.currentResult.showSource = !state.currentResult.showSource;
-          renderResultPane(state.currentResult);
+          renderResultPane(state.currentResult, true);
         }
       });
       document.getElementById("btnResultDownload").addEventListener("click", () => { const dl = getActiveDownloadable(); if (dl) downloadBlob(dl.blob, dl.filename); });
@@ -3852,6 +4444,7 @@
 
     (async function boot() {
       applyTheme(currentTheme);
+      applyScale(currentScale);
       bindEvents();
       if (requestAutoFullscreen) sbState.open = false;
       applySidebarLayout();

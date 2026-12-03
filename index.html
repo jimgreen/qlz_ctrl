@@ -13,6 +13,7 @@
     :root,
     [data-theme="precision-dark"] {
       color-scheme: dark;
+      --split-log-w: 42%;
       --bg-canvas: #0B0F19;
       --bg-surface: #111827;
       --bg-elevated: #161F31;
@@ -2402,6 +2403,153 @@
       .sb-item-del svg { width: 14px; height: 14px; }
       .scroll-bottom-btn { right: 10px; bottom: 10px; width: 32px; height: 32px; }
     }
+    /* ==================== 12. 宽屏分屏、加载细线、高亮与微反馈 ==================== */
+    .stage-body.is-split {
+      flex-direction: row;
+    }
+    .stage-body.is-split #paneLog {
+      display: flex;
+      flex: 0 0 var(--split-log-w, 42%);
+      min-width: 280px;
+      max-width: 72%;
+      border-right: var(--border);
+    }
+    .stage-body.is-split #paneResult {
+      display: flex;
+      flex: 1 1 auto;
+      min-width: 320px;
+    }
+    .stage-split-resizer {
+      display: none;
+      width: 6px;
+      margin: 0 -3px;
+      cursor: col-resize;
+      position: relative;
+      z-index: 20;
+      flex-shrink: 0;
+    }
+    .stage-split-resizer::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 2px;
+      width: 2px;
+      background: transparent;
+      transition: background 140ms ease;
+    }
+    .stage-split-resizer:hover::after,
+    .stage-split-resizer.dragging::after {
+      background: var(--accent);
+    }
+    .stage-body.is-split .stage-split-resizer {
+      display: block;
+    }
+    .tab-btn-split {
+      display: none;
+    }
+    @media (min-width: 1100px) {
+      .tab-btn-split {
+        display: inline-flex;
+      }
+    }
+    @media (max-width: 1099px) {
+      .stage-body.is-split {
+        flex-direction: column;
+      }
+      .stage-body.is-split #paneLog,
+      .stage-body.is-split #paneResult {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: none;
+        border-right: none;
+      }
+      .stage-body.is-split .stage-split-resizer {
+        display: none;
+      }
+    }
+    .result-nav-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-right: 2px;
+    }
+    .result-nav-group .icon-btn {
+      width: 24px;
+      height: 24px;
+    }
+    .result-nav-group .icon-btn:disabled {
+      opacity: 0.35;
+      pointer-events: none;
+    }
+    .result-load-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      z-index: 30;
+      background: transparent;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 180ms ease;
+    }
+    .result-load-bar.active {
+      opacity: 1;
+    }
+    .result-load-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--ok));
+      transition: width 160ms ease;
+    }
+    .result-skeleton {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 780px;
+      width: 100%;
+    }
+    .skel-line {
+      height: 12px;
+      border-radius: 6px;
+      background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-elevated) 50%, var(--bg-subtle) 75%);
+      background-size: 200% 100%;
+      animation: skelShimmer 1.2s ease-in-out infinite;
+    }
+    .skel-card {
+      height: 120px;
+      border-radius: var(--radius-card);
+      background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-elevated) 50%, var(--bg-subtle) 75%);
+      background-size: 200% 100%;
+      animation: skelShimmer 1.2s ease-in-out infinite;
+    }
+    @keyframes skelShimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .sb-hl {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-radius: 2px;
+      padding: 0 1px;
+    }
+    .sb-load-more {
+      width: 100%;
+      height: 28px;
+      margin-top: 2px;
+      border: var(--border);
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .sb-load-more:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
   </style>
 </head>
 <body>
@@ -2649,7 +2797,7 @@
 
       <!-- ==================== 主工作台（全端统一上下结构 + 双分页标签） ==================== -->
       <main class="workspace" id="workspace">
-      <!-- 顶部单行分页栏：左侧 日志/结果 切换，右侧结果直览工具 -->
+      <!-- 顶部单行分页栏：左侧 日志/结果/分屏 切换，右侧结果直览工具 -->
       <div class="stage-tab-bar">
         <div class="tab-group" role="tablist">
           <button id="tabBtnLog" class="tab-btn active" type="button" role="tab" aria-selected="true">
@@ -2660,9 +2808,31 @@
             <span data-i18n="tab.result">结果</span>
             <span id="badgeResult" class="tab-pill tab-pill-ok" style="display:none;"></span>
           </button>
+          <button id="tabBtnSplit" class="tab-btn tab-btn-split" type="button" role="tab" aria-selected="false" data-i18n-title="tab.splitTip" title="宽屏分屏 (Alt+S)">
+            <span data-i18n="tab.split">分屏</span>
+          </button>
         </div>
         <div class="tab-tools" id="resultTools" style="display:none;">
+          <div class="result-nav-group">
+            <button id="btnResultPrev" class="icon-btn" type="button" data-i18n-title="btn.prevResult" title="上一份 (Alt+←)" aria-label="Previous Result" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+            <button id="btnResultNext" class="icon-btn" type="button" data-i18n-title="btn.nextResult" title="下一份 (Alt+→)" aria-label="Next Result" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
+          </div>
           <span class="result-file-tag" id="resultFileTag" title="">—</span>
+          <button id="btnResultPrint" class="icon-btn" type="button" style="display:none;" data-i18n-title="btn.print" title="打印 / 另存 PDF" aria-label="Print Result">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+            </svg>
+          </button>
           <button id="btnResultFullscreen" class="icon-btn" type="button" data-i18n-title="btn.resultFullscreen" title="结果全屏" aria-label="Fullscreen Result" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="15 3 21 3 21 9"></polyline>
@@ -2677,8 +2847,8 @@
         </div>
       </div>
 
-      <!-- 上方主区：日志页 / 结果页 -->
-      <div class="stage-body">
+      <!-- 上方主区：日志页 / 结果页（宽屏可分屏） -->
+      <div class="stage-body" id="stageBody">
         <div id="paneLog" class="tab-pane active" role="tabpanel">
           <div class="chat-feed" id="chatFeed"></div>
           <button id="btnScrollBottom" class="scroll-bottom-btn" type="button" data-i18n-title="btn.scrollBottom" title="回到底部" aria-label="Scroll to bottom">
@@ -2687,7 +2857,9 @@
             </svg>
           </button>
         </div>
+        <div class="stage-split-resizer" id="stageSplitResizer" data-i18n-title="resizer.tip" title="拖拽调整宽度，双击复位"></div>
         <div id="paneResult" class="tab-pane" role="tabpanel">
+          <div class="result-load-bar" id="resultLoadBar"><div class="result-load-fill" id="resultLoadFill"></div></div>
           <div class="result-viewport" id="resultViewport">
             <div class="result-empty">—</div>
           </div>
@@ -2744,6 +2916,13 @@
 
   <!-- 左侧历史栏右键菜单 -->
   <div class="ctx-menu" id="sbContextMenu" role="menu">
+    <button id="ctxReusePrompt" class="ctx-item" type="button" role="menuitem" style="display:none;">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 20h9"></path>
+        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+      </svg>
+      <span data-i18n="ctx.reusePrompt">填入编辑重发</span>
+    </button>
     <button id="ctxDeleteOne" class="ctx-item danger" type="button" role="menuitem" style="display:none;">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <polyline points="3 6 5 6 21 6"></polyline>
@@ -3078,6 +3257,13 @@
         "qr.baseUrl": "公网基址 (HTTPS)",
         "qr.directUrl": "扫码直达链接",
         "qr.downloadMobile": "下载离线 index.html",
+        "tab.split": "分屏",
+        "tab.splitTip": "宽屏分屏 (Alt+S)",
+        "btn.prevResult": "上一份 (Alt+←)",
+        "btn.nextResult": "下一份 (Alt+→)",
+        "btn.print": "打印 / 另存 PDF",
+        "ctx.reusePrompt": "填入编辑重发",
+        "sidebar.loadMore": "加载更多 ({n})",
         "qr.badgeMobile": "新端自动分配独立 Client ID",
         "qr.badgeScreen": "只读大屏 · client_id: {cid}",
         "btn.newClientId": "换新 ID",
@@ -3250,6 +3436,13 @@
         "qr.baseUrl": "Public Base URL (HTTPS)",
         "qr.directUrl": "Direct Scan URL",
         "qr.downloadMobile": "Download Offline index.html",
+        "tab.split": "Split",
+        "tab.splitTip": "Split View (Alt+S)",
+        "btn.prevResult": "Previous (Alt+←)",
+        "btn.nextResult": "Next (Alt+→)",
+        "btn.print": "Print / Save PDF",
+        "ctx.reusePrompt": "Edit & Resend",
+        "sidebar.loadMore": "Load more ({n})",
         "qr.badgeMobile": "Auto-assigns unique Client ID",
         "qr.badgeScreen": "Read-Only · client_id: {cid}",
         "btn.newClientId": "New ID",
@@ -3422,6 +3615,13 @@
         "qr.baseUrl": "Базовый URL (HTTPS)",
         "qr.directUrl": "Прямая ссылка QR",
         "qr.downloadMobile": "Скачать оффлайн index.html",
+        "tab.split": "Раздельно",
+        "tab.splitTip": "Раздельный вид (Alt+S)",
+        "btn.prevResult": "Предыдущий (Alt+←)",
+        "btn.nextResult": "Следующий (Alt+→)",
+        "btn.print": "Печать / PDF",
+        "ctx.reusePrompt": "Изменить и повторить",
+        "sidebar.loadMore": "Показать ещё ({n})",
         "qr.badgeMobile": "Новый уникальный Client ID",
         "qr.badgeScreen": "Экран · client_id: {cid}",
         "btn.newClientId": "Новый ID",
@@ -3622,10 +3822,14 @@
       const radiusCard = g("--radius-card", "10px");
       const radiusBtn = g("--radius-btn", "6px");
       const shadowCard = g("--shadow-card", "none");
+      const fontSans = g("--font-sans", '"Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif');
+      const fontMono = g("--font-mono", '"JetBrains Mono", "Cascadia Code", Consolas, monospace');
 
       const cssText = `
         :root, html, html[data-theme] {
           color-scheme: ${isLight ? "light" : "dark"} !important;
+          --font-sans: ${fontSans} !important;
+          --font-mono: ${fontMono} !important;
           --bg-canvas: ${bgCanvas} !important;
           --bg-surface: ${bgSurface} !important;
           --bg-elevated: ${bgElevated} !important;
@@ -3675,7 +3879,11 @@
           --radius-btn: ${radiusBtn} !important;
           --shadow-card: ${shadowCard} !important;
         }
-        html, body { background: ${bgCanvas} !important; color: ${textPrimary} !important; }
+        html, body { background: ${bgCanvas} !important; color: ${textPrimary} !important; font-family: ${fontSans} !important; }
+        ::-webkit-scrollbar { width: 7px; height: 7px; }
+        ::-webkit-scrollbar-track { background: ${bgCanvas}; }
+        ::-webkit-scrollbar-thumb { background: ${scrollThumb}; border-radius: 999px; }
+        ::-webkit-scrollbar-thumb:hover { background: ${scrollThumbHover}; }
         .doc-header h1, .card-title, .chart-title, .md-body h1, .md-body h3, .md-body h4, .md-body strong { color: ${mdHeading} !important; }
         .md-body p, .md-body li, .callout { color: ${textPrimary} !important; }
         .md-body code { background: ${mdCodeBg} !important; color: ${mdCodeFg} !important; }
@@ -4277,11 +4485,99 @@
       return null;
     }
 
+    const STORAGE_KEY_SPLIT_W = "rc_index_split_w_v1";
+    const resultHtmlLru = new Map();
+    let activeRenderedResultKey = "";
+    let resultLoadHideTimer = null;
+
+    function getResultCacheKey(res) {
+      if (!res) return "";
+      if (res.fileRecord && res.fileRecord.file_id) return `f:${res.fileRecord.file_id}:${res.fileRecord.size || 0}:${res.showSource ? 1 : 0}`;
+      if (res.embeddedHtml) return `e:${res.reqId || ""}:${res.embeddedHtml.size || 0}:${res.showSource ? 1 : 0}`;
+      return `t:${res.reqId || ""}:${(res.text || "").length}:${res.title || ""}`;
+    }
+
+    function setResultLoadProgress(pct) {
+      const bar = document.getElementById("resultLoadBar");
+      const fill = document.getElementById("resultLoadFill");
+      if (!bar || !fill) return;
+      if (resultLoadHideTimer) {
+        clearTimeout(resultLoadHideTimer);
+        resultLoadHideTimer = null;
+      }
+      if (pct <= 0) {
+        bar.classList.remove("active");
+        fill.style.width = "0%";
+        return;
+      }
+      const clamped = Math.max(4, Math.min(100, Math.round(pct)));
+      bar.classList.add("active");
+      fill.style.width = `${clamped}%`;
+      if (clamped >= 100) {
+        resultLoadHideTimer = setTimeout(() => {
+          bar.classList.remove("active");
+          fill.style.width = "0%";
+        }, 280);
+      }
+    }
+
+    function showResultSkeleton(hintText = "") {
+      const vp = document.getElementById("resultViewport");
+      if (!vp) return;
+      const oldIframe = vp.querySelector("iframe.result-iframe");
+      if (oldIframe) {
+        try { oldIframe.srcdoc = ""; } catch {}
+      }
+      activeRenderedResultKey = "";
+      vp.innerHTML =
+        `<div class="result-skeleton">` +
+          `<div class="skel-line" style="width:42%;height:16px;"></div>` +
+          `<div class="skel-line" style="width:78%;"></div>` +
+          `<div class="skel-card"></div>` +
+          `<div class="skel-line" style="width:65%;"></div>` +
+          (hintText ? `<div style="font-size:12px;color:var(--text-secondary);font-family:var(--font-mono);">${escapeHtml(hintText)}</div>` : "") +
+        `</div>`;
+    }
+
     function syncResultToolbarVisibility() {
       const tools = document.getElementById("resultTools");
       if (!tools) return;
-      const show = state.activeTab === "result" && Boolean(state.currentResult);
+      const inResultVisible = state.activeTab === "result" || (state.activeTab === "split" && window.innerWidth >= 1100);
+      const show = inResultVisible && Boolean(state.currentResult);
       tools.style.display = show ? "flex" : "none";
+      updateResultNavButtons();
+    }
+
+    function updateResultNavButtons() {
+      const btnPrev = document.getElementById("btnResultPrev");
+      const btnNext = document.getElementById("btnResultNext");
+      if (!btnPrev || !btnNext) return;
+      const items = collectSidebarItems().items;
+      const idx = items.findIndex((it) => it.key === state.activeSidebarKey);
+      btnPrev.disabled = items.length <= 1 || idx <= 0;
+      btnNext.disabled = items.length <= 1 || idx < 0 || idx >= items.length - 1;
+    }
+
+    function stepResultItem(delta) {
+      const items = collectSidebarItems().items;
+      if (items.length === 0) return;
+      let idx = items.findIndex((it) => it.key === state.activeSidebarKey);
+      if (idx < 0) idx = 0;
+      else idx = idx + delta;
+      if (idx < 0 || idx >= items.length) return;
+      openSidebarItem(items[idx]);
+    }
+
+    function printActiveResult() {
+      const iframe = document.querySelector("#resultViewport iframe.result-iframe");
+      if (iframe && iframe.contentWindow) {
+        try {
+          iframe.contentWindow.focus();
+          iframe.contentWindow.print();
+          return;
+        } catch {}
+      }
+      window.print();
     }
 
     function publishScreenSync(tab, extra = {}) {
@@ -4298,22 +4594,31 @@
     }
 
     function switchTab(tab) {
-      state.activeTab = tab === "result" ? "result" : "log";
-      const isLog = state.activeTab === "log";
+      const canSplit = window.innerWidth >= 1100;
+      const next = tab === "split" ? (canSplit ? "split" : "result") : (tab === "result" ? "result" : "log");
+      state.activeTab = next;
+      const isSplit = next === "split";
+      const isLog = next === "log";
+      const isResult = next === "result";
 
-      document.getElementById("tabBtnLog").classList.toggle("active", isLog);
-      document.getElementById("tabBtnLog").setAttribute("aria-selected", String(isLog));
-      document.getElementById("tabBtnResult").classList.toggle("active", !isLog);
-      document.getElementById("tabBtnResult").setAttribute("aria-selected", String(!isLog));
+      const stageBody = document.getElementById("stageBody");
+      if (stageBody) stageBody.classList.toggle("is-split", isSplit);
 
-      document.getElementById("paneLog").classList.toggle("active", isLog);
-      document.getElementById("paneResult").classList.toggle("active", !isLog);
+      const btnLog = document.getElementById("tabBtnLog");
+      const btnRes = document.getElementById("tabBtnResult");
+      const btnSplit = document.getElementById("tabBtnSplit");
+      if (btnLog) { btnLog.classList.toggle("active", isLog); btnLog.setAttribute("aria-selected", String(isLog)); }
+      if (btnRes) { btnRes.classList.toggle("active", isResult); btnRes.setAttribute("aria-selected", String(isResult)); }
+      if (btnSplit) { btnSplit.classList.toggle("active", isSplit); btnSplit.setAttribute("aria-selected", String(isSplit)); }
+
+      document.getElementById("paneLog").classList.toggle("active", isLog || isSplit);
+      document.getElementById("paneResult").classList.toggle("active", isResult || isSplit);
       syncResultToolbarVisibility();
 
-      if (isLog) {
+      if (isLog || isSplit) {
         scrollFeedBottom();
       }
-      publishScreenSync(state.activeTab);
+      publishScreenSync(isLog ? "log" : "result");
     }
 
     function updateTabBadges() {
@@ -4380,10 +4685,12 @@
       state.activeSidebarKey = msg.reqId || msg.id || "";
       await renderResultPane(state.currentResult);
       updateTabBadges();
-      renderHistorySidebar(false);
-      if (autoSwitch) {
+      if (!syncSidebarSelectedDom(false)) {
+        renderHistorySidebar(false);
+      }
+      if (autoSwitch && state.activeTab !== "split") {
         switchTab("result");
-      } else if (state.activeTab === "result") {
+      } else if (state.activeTab === "result" || state.activeTab === "split") {
         publishScreenSync("result", {
           reqId: state.currentResult.reqId,
           fileId: state.currentResult.fileMeta?.file_id || ""
@@ -4416,25 +4723,31 @@
       return true;
     }
 
-    async function renderResultPane(res) {
-      revokeActiveBlobUrl();
+    async function renderResultPane(res, forceRerender = false) {
       const vp = document.getElementById("resultViewport");
       const tag = document.getElementById("resultFileTag");
       const modeBtn = document.getElementById("btnResultMode");
       const openBtn = document.getElementById("btnResultOpenExt");
+      const printBtn = document.getElementById("btnResultPrint");
       const dlBtn = document.getElementById("btnResultDownload");
 
       if (!res) {
+        revokeActiveBlobUrl();
+        const oldIframe = vp.querySelector("iframe.result-iframe");
+        if (oldIframe) { try { oldIframe.srcdoc = ""; } catch {} }
+        activeRenderedResultKey = "";
         vp.innerHTML = `<div class="result-empty">—</div>`;
         tag.textContent = "—";
         tag.title = "";
         modeBtn.style.display = "none";
         openBtn.style.display = "none";
+        if (printBtn) printBtn.style.display = "none";
         dlBtn.style.display = "none";
         syncResultToolbarVisibility();
         return;
       }
 
+      const nextKey = getResultCacheKey(res);
       const rec = res.fileRecord;
       const meta = res.fileMeta;
       const embed = res.embeddedHtml;
@@ -4446,12 +4759,14 @@
         modeBtn.style.display = "none";
         dlBtn.style.display = "inline-flex";
         openBtn.style.display = (fmt === "html" || fmt === "pdf") ? "inline-flex" : "none";
+        if (printBtn) printBtn.style.display = (fmt === "html" || fmt === "pdf") ? "inline-flex" : "none";
       } else if (embed) {
         tag.textContent = `${embed.filename} (${formatBytes(embed.size)})`;
         tag.title = embed.title;
         modeBtn.style.display = "inline-flex";
         modeBtn.textContent = res.showSource ? t("btn.viewRender") : t("btn.viewSource");
         openBtn.style.display = "inline-flex";
+        if (printBtn) printBtn.style.display = res.showSource ? "none" : "inline-flex";
         dlBtn.style.display = "inline-flex";
       } else {
         tag.textContent = res.title || "—";
@@ -4459,37 +4774,65 @@
         modeBtn.style.display = "none";
         dlBtn.style.display = "none";
         openBtn.style.display = "none";
+        if (printBtn) printBtn.style.display = "none";
       }
 
       syncResultToolbarVisibility();
+      // 同份报告未变化时直接复用现有 iframe，避免重复解析与图表闪屏
+      if (!forceRerender && nextKey && nextKey === activeRenderedResultKey && vp.childElementCount > 0) {
+        syncResultIframeTheme();
+        return;
+      }
+
+      revokeActiveBlobUrl();
+      const oldIframe = vp.querySelector("iframe.result-iframe");
+      if (oldIframe) {
+        try { oldIframe.srcdoc = ""; } catch {}
+      }
+      activeRenderedResultKey = nextKey;
       vp.innerHTML = "";
 
       if (rec && rec.blob && fmt === "html") {
-        const htmlText = await rec.blob.text();
+        setResultLoadProgress(38);
+        let htmlText = resultHtmlLru.get(nextKey);
+        if (typeof htmlText !== "string") {
+          htmlText = await rec.blob.text();
+          if (resultHtmlLru.size >= 5) resultHtmlLru.delete(resultHtmlLru.keys().next().value);
+          resultHtmlLru.set(nextKey, htmlText);
+        }
         const iframe = document.createElement("iframe");
         iframe.className = "result-iframe";
-        iframe.setAttribute("sandbox", "allow-scripts");
-        iframe.addEventListener("load", syncResultIframeTheme);
+        iframe.setAttribute("sandbox", "allow-scripts allow-modals");
+        iframe.addEventListener("load", () => {
+          syncResultIframeTheme();
+          setResultLoadProgress(100);
+        });
         iframe.srcdoc = injectThemeIntoReportHtml(htmlText);
         vp.appendChild(iframe);
         return;
       }
 
       if (!rec && embed && !res.showSource) {
+        setResultLoadProgress(45);
         const iframe = document.createElement("iframe");
         iframe.className = "result-iframe";
-        iframe.setAttribute("sandbox", "allow-scripts");
-        iframe.addEventListener("load", syncResultIframeTheme);
+        iframe.setAttribute("sandbox", "allow-scripts allow-modals");
+        iframe.addEventListener("load", () => {
+          syncResultIframeTheme();
+          setResultLoadProgress(100);
+        });
         iframe.srcdoc = injectThemeIntoReportHtml(embed.html);
         vp.appendChild(iframe);
         return;
       }
 
       if (rec && rec.blob && fmt === "pdf") {
+        setResultLoadProgress(55);
         const pdfUrl = URL.createObjectURL(rec.blob);
         state.activeBlobUrl = pdfUrl;
         const iframe = document.createElement("iframe");
         iframe.className = "result-iframe";
+        iframe.addEventListener("load", () => setResultLoadProgress(100));
         iframe.src = pdfUrl;
         vp.appendChild(iframe);
         return;
@@ -4941,6 +5284,7 @@
           if (parsedLogs.length === 0) {
             const waitRow = document.createElement("div");
             waitRow.className = "step-row " + (m.status === "error" ? "err" : "active");
+            waitRow.dataset.placeholder = "1";
             waitRow.innerHTML =
               `<span class="step-row-left">${stepIconSvg(m.status === "error" ? "err" : "active")}<span class="step-label">${escapeHtml(ackState === "acked" ? t("ack.server") : t("ack.sending"))}</span></span>`;
             card.appendChild(waitRow);
@@ -5129,13 +5473,103 @@
       return row;
     }
 
+    // 高频进度流局部增量更新 + rAF 合批（避免整卡重建冲掉文字选区）
+    const pendingRowPatches = new Map();
+    let patchRafId = 0;
+
+    function tryIncrementalProgressPatch(existing, m) {
+      if (!existing || m.role !== "pc" || m.status !== "working") return false;
+      const pBox = existing.querySelector(".progress-box");
+      const stepCard = pBox ? pBox.querySelector(".step-card") : null;
+      if (!pBox || !stepCard) return false;
+      // 若有追加追问条变化或已生成正文/附件卡片，交由全量行更新保证结构一致
+      const steerEntries = normalizeSteerEntries(m.steers, "injected");
+      const existingSteers = stepCard.querySelectorAll(".step-sub-row").length;
+      if (steerEntries.length !== existingSteers) return false;
+      if (m.text || m.file) return false;
+
+      // 1) 更新头部最新状态文案与确认标记
+      const titleTextEl = pBox.querySelector(".progress-title > span:last-child");
+      const statusText = m.cancelling ? t("prog.cancelling") : `${t("prog.working")} · ${m.percent || 0}%`;
+      const latestText = !m.cancelling && m.logs && m.logs.length
+        ? parseProgressLine(m.logs[m.logs.length - 1]).text
+        : statusText;
+      if (titleTextEl) titleTextEl.textContent = latestText;
+
+      const ackEl = pBox.querySelector(".ack-pill");
+      const ackState = m.deliveryState || ((m.logs && m.logs.length > 0) ? "acked" : "sending");
+      if (ackEl && ackState === "acked" && !ackEl.classList.contains("acked")) {
+        ackEl.className = "ack-pill acked";
+        ackEl.textContent = `✓ ${t("ack.server")}`;
+      }
+      const stopBtn = pBox.querySelector(".progress-head .btn-danger");
+      if (stopBtn) stopBtn.disabled = Boolean(m.cancelling);
+
+      // 2) 更新进度条宽度
+      const barFill = pBox.querySelector(".progress-bar-fill");
+      if (barFill) barFill.style.width = `${m.percent || 5}%`;
+
+      // 3) 局部追加新步骤（把旧末条从 active 转为 done，只插入新增节点）
+      const parsedLogs = (m.logs || []).map(parseProgressLine);
+      if (parsedLogs.length > 0) {
+        const subGroup = stepCard.querySelector(".step-sub-group");
+        const curRows = Array.from(stepCard.querySelectorAll(":scope > .step-row"));
+        // 若此前只有 1 条等待占位行，先移除占位行
+        if (curRows.length === 1 && curRows[0].dataset.placeholder === "1") {
+          curRows[0].remove();
+          curRows.length = 0;
+        }
+        if (curRows.length > parsedLogs.length) return false;
+
+        // 将已存在的最后一条从 active 切换为 done（若有新增步骤）
+        if (curRows.length > 0 && curRows.length < parsedLogs.length) {
+          const prevLast = curRows[curRows.length - 1];
+          prevLast.className = "step-row done";
+          const ico = prevLast.querySelector(".step-ico");
+          if (ico) ico.outerHTML = stepIconSvg("done");
+        }
+        for (let i = curRows.length; i < parsedLogs.length; i++) {
+          const step = parsedLogs[i];
+          const isLast = i === parsedLogs.length - 1;
+          const stKind = isLast ? "active" : "done";
+          const rowEl = document.createElement("div");
+          rowEl.className = `step-row ${stKind}`;
+          rowEl.title = step.text;
+          rowEl.innerHTML =
+            `<span class="step-row-left">${stepIconSvg(stKind)}<span class="step-label">${escapeHtml(step.text)}</span></span>` +
+            (step.time ? `<span class="step-time">${escapeHtml(step.time)}</span>` : "");
+          if (subGroup) stepCard.insertBefore(rowEl, subGroup);
+          else stepCard.appendChild(rowEl);
+        }
+      }
+      return true;
+    }
+
+    function flushScheduledRowPatches() {
+      patchRafId = 0;
+      const entries = Array.from(pendingRowPatches.values());
+      pendingRowPatches.clear();
+      entries.forEach(({ msg, autoScroll }) => patchMessageRow(msg, autoScroll));
+    }
+
+    function schedulePatchMessageRow(m, autoScroll = false) {
+      if (!m || !m.id) return;
+      const prev = pendingRowPatches.get(m.id);
+      pendingRowPatches.set(m.id, { msg: m, autoScroll: Boolean(autoScroll || (prev && prev.autoScroll)) });
+      if (!patchRafId) {
+        patchRafId = requestAnimationFrame(flushScheduledRowPatches);
+      }
+    }
+
     function patchMessageRow(m, autoScroll = false) {
       const feed = document.getElementById("chatFeed");
       if (!feed || !m || !m.id) return renderChatFeed(autoScroll);
       const existing = Array.from(feed.children).find((el) => el.dataset && el.dataset.msgId === m.id);
       if (!existing) return renderChatFeed(autoScroll);
       const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
-      existing.replaceWith(buildMessageRow(m));
+      if (!tryIncrementalProgressPatch(existing, m)) {
+        existing.replaceWith(buildMessageRow(m));
+      }
       updateTabBadges();
       if (autoScroll || atBottom) {
         scrollFeedBottom();
@@ -5861,7 +6295,7 @@
       msg.logs.push(line);
       msg.percent = Math.max(Number(msg.percent) || 0, Number(pct) || 0);
       schedulePutMsg(msg, 600);
-      patchMessageRow(msg, true);
+      schedulePatchMessageRow(msg, true);
     }
 
     function base64ToUint8Array(b64) {
@@ -5899,6 +6333,8 @@
       }
       bufObj.updatedAt = nowMs;
       bufObj.chunks.set(pkt.chunk_idx, pkt.data_b64 || "");
+      const chunkPct = Math.round((bufObj.chunks.size / Math.max(1, bufObj.total)) * 95);
+      setResultLoadProgress(chunkPct);
 
       const msg = findMsgByReqId(pkt.req_id);
       if (msg) {
@@ -5914,10 +6350,11 @@
           totalChunks: bufObj.total,
           cached: false
         };
-        patchMessageRow(msg, false);
+        schedulePatchMessageRow(msg, false);
       }
 
       if (bufObj.chunks.size < bufObj.total) return;
+      setResultLoadProgress(100);
 
       const parts = [];
       let totalLen = 0;
@@ -6674,12 +7111,54 @@
       }
     }
 
+    const briefCache = new Map();
+    const SB_PAGE_SIZE = 60;
+    let sbVisibleLimit = SB_PAGE_SIZE;
+
     function stripMdBrief(str) {
-      return String(str || "")
+      const raw = String(str || "");
+      if (!raw) return "";
+      const cKey = raw.length <= 80 ? raw : `${raw.length}:${raw.slice(0, 48)}:${raw.slice(-24)}`;
+      if (briefCache.has(cKey)) return briefCache.get(cKey);
+      const out = raw
         .replace(/```[\s\S]*?```/g, " ")
         .replace(/[#>*_`~|\-]+/g, " ")
         .replace(/\s+/g, " ")
         .trim();
+      if (briefCache.size >= 400) briefCache.delete(briefCache.keys().next().value);
+      briefCache.set(cKey, out);
+      return out;
+    }
+
+    function highlightKwHtml(text, kw) {
+      const raw = String(text || "");
+      if (!kw) return escapeHtml(raw);
+      const escKw = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      try {
+        const re = new RegExp(`(${escKw})`, "gi");
+        return raw.split(re).map((part, idx) => (
+          idx % 2 === 1 ? `<mark class="sb-hl">${escapeHtml(part)}</mark>` : escapeHtml(part)
+        )).join("");
+      } catch {
+        return escapeHtml(raw);
+      }
+    }
+
+    function syncSidebarSelectedDom(instantIndicator = false) {
+      const listEl = document.getElementById("sbList");
+      if (!listEl) return false;
+      const cards = listEl.querySelectorAll(".sb-item[data-item-key]");
+      if (!cards.length) return false;
+      let matched = false;
+      cards.forEach((c) => {
+        const isSel = c.dataset.itemKey === state.activeSidebarKey;
+        if (isSel) matched = true;
+        c.classList.toggle("is-selected", isSel);
+        c.setAttribute("aria-selected", String(isSel));
+      });
+      requestAnimationFrame(() => syncSidebarIndicator(instantIndicator));
+      updateResultNavButtons();
+      return matched;
     }
 
     function collectSidebarItems() {
@@ -6752,17 +7231,25 @@
 
     async function openSidebarItem(item) {
       state.activeSidebarKey = item.key;
-      renderHistorySidebar(false);
+      if (!syncSidebarSelectedDom(false)) {
+        renderHistorySidebar(false);
+      }
 
       if (item.msg) {
         if (item.msg.file && item.msg.file.file_id && !item.msg.file.cached && !item.msg.file.receiving) {
+          switchTab(state.activeTab === "split" ? "split" : "result");
+          showResultSkeleton(`${t("prog.receiving")} ${item.msg.file.filename || ""}...`);
+          setResultLoadProgress(12);
           requestRemoteFile(item.msg.file.file_id, item.msg.id);
         } else {
-          await loadResultForMessage(item.msg, true);
+          await loadResultForMessage(item.msg, state.activeTab !== "split");
         }
       } else if (item.file && item.file.file_id) {
-        const ok = await loadResultByFileId(item.file.file_id, item.remote?.reply_text || "", true);
+        const ok = await loadResultByFileId(item.file.file_id, item.remote?.reply_text || "", state.activeTab !== "split");
         if (!ok) {
+          switchTab(state.activeTab === "split" ? "split" : "result");
+          showResultSkeleton(`${t("prog.receiving")} ${item.file.filename || ""}...`);
+          setResultLoadProgress(12);
           requestRemoteFile(item.file.file_id);
         }
       } else if (item.remote) {
@@ -6778,7 +7265,7 @@
         };
         await renderResultPane(state.currentResult);
         updateTabBadges();
-        switchTab("result");
+        if (state.activeTab !== "split") switchTab("result");
       }
 
       if (isSidebarFloatingEffective()) {
@@ -6798,11 +7285,13 @@
       e.preventDefault();
       e.stopPropagation();
       const menu = document.getElementById("sbContextMenu");
+      const btnReuse = document.getElementById("ctxReusePrompt");
       const btnOne = document.getElementById("ctxDeleteOne");
       const btnFiltered = document.getElementById("ctxDeleteFiltered");
       const lblFiltered = document.getElementById("ctxDeleteFilteredLabel");
       if (!menu) return;
       ctxTargetItem = item;
+      if (btnReuse) btnReuse.style.display = (item && item.prompt && item.prompt !== "—") ? "flex" : "none";
       if (btnOne) btnOne.style.display = (item && !isItemWorking(item)) ? "flex" : "none";
       if (btnFiltered) {
         const { items, total } = collectSidebarItems();
@@ -6829,11 +7318,12 @@
       if (!listEl) return;
 
       const { items, total } = collectSidebarItems();
+      const kw = (document.getElementById("sbSearchInput")?.value || "").trim();
       if (countEl) countEl.textContent = items.length === total ? String(total) : `${items.length}/${total}`;
       const resetBtn = document.getElementById("btnSbResetFilter");
       if (resetBtn) {
         const hasFilter = Boolean(
-          (document.getElementById("sbSearchInput")?.value || "").trim() ||
+          kw ||
           (document.getElementById("sbTimeFilter")?.value || "all") !== "all" ||
           (document.getElementById("sbStatusFilter")?.value || "all") !== "all"
         );
@@ -6855,12 +7345,19 @@
         empty.textContent = t("sidebar.empty");
         listEl.appendChild(empty);
         syncSidebarIndicator(true);
+        updateResultNavButtons();
         return;
       }
 
-      items.forEach((item) => {
+      const activeIdx = items.findIndex((it) => it.key === state.activeSidebarKey);
+      const limit = Math.max(sbVisibleLimit, activeIdx >= 0 ? activeIdx + 10 : SB_PAGE_SIZE);
+      const visibleItems = items.slice(0, limit);
+      const frag = document.createDocumentFragment();
+
+      visibleItems.forEach((item) => {
         const card = document.createElement("div");
         card.className = "sb-item" + (state.activeSidebarKey === item.key ? " is-selected" : "");
+        card.dataset.itemKey = item.key;
         card.setAttribute("role", "option");
         card.setAttribute("tabindex", "0");
         card.setAttribute("aria-selected", String(state.activeSidebarKey === item.key));
@@ -6886,7 +7383,7 @@
 
         const steersHtml = (item.steers && item.steers.length > 0)
           ? `<div class="sb-item-steers">` +
-            item.steers.map((s) => `<div class="sb-item-steer" title="${escapeHtml(s)}"><span class="sb-item-steer-mark">↳</span>${escapeHtml(s)}</div>`).join("") +
+            item.steers.map((s) => `<div class="sb-item-steer" title="${escapeHtml(s)}"><span class="sb-item-steer-mark">↳</span>${highlightKwHtml(s, kw)}</div>`).join("") +
             `</div>`
           : "";
 
@@ -6906,11 +7403,11 @@
 
         card.innerHTML =
           `<div class="sb-item-head">` +
-            `<div class="sb-item-q">${escapeHtml(item.prompt)}</div>` +
+            `<div class="sb-item-q">${highlightKwHtml(item.prompt, kw)}</div>` +
             delBtnHtml +
           `</div>` +
           steersHtml +
-          `<div class="sb-item-ans">${escapeHtml(item.brief)}</div>` +
+          `<div class="sb-item-ans">${highlightKwHtml(item.brief, kw)}</div>` +
           `<div class="sb-item-meta"><span>${escapeHtml(item.timeLabel)}</span><span class="row-gap">${sbSteerPill}<span class="${badgeCls}">${escapeHtml(badgeTxt)}</span></span></div>`;
 
         const delBtn = card.querySelector(".sb-item-del");
@@ -6928,9 +7425,23 @@
           }
         });
         card.addEventListener("contextmenu", (ev) => openSidebarContextMenu(ev, item));
-        listEl.appendChild(card);
+        frag.appendChild(card);
       });
 
+      if (items.length > visibleItems.length) {
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "sb-load-more";
+        moreBtn.textContent = t("sidebar.loadMore").replace("{n}", String(items.length - visibleItems.length));
+        moreBtn.addEventListener("click", () => {
+          sbVisibleLimit += SB_PAGE_SIZE;
+          renderHistorySidebar(true);
+        });
+        frag.appendChild(moreBtn);
+      }
+
+      listEl.appendChild(frag);
+      updateResultNavButtons();
       requestAnimationFrame(() => syncSidebarIndicator(instantIndicator));
     }
 
@@ -6988,10 +7499,26 @@
       if (sidebar) {
         sidebar.addEventListener("contextmenu", (ev) => openSidebarContextMenu(ev, null));
       }
+      const ctxReuse = document.getElementById("ctxReusePrompt");
       const ctxDelOne = document.getElementById("ctxDeleteOne");
       const ctxDelFiltered = document.getElementById("ctxDeleteFiltered");
       const ctxSync = document.getElementById("ctxSyncRemote");
       const ctxClear = document.getElementById("ctxClearAll");
+      if (ctxReuse) {
+        ctxReuse.addEventListener("click", () => {
+          const target = ctxTargetItem;
+          closeSidebarContextMenu();
+          if (!target || !target.prompt || target.prompt === "—") return;
+          const inp = document.getElementById("chatInput");
+          if (inp) {
+            inp.value = target.prompt;
+            autoResizeInput();
+            inp.focus();
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+            if (isSidebarFloatingEffective()) setSidebarOpen(false);
+          }
+        });
+      }
       if (ctxDelOne) {
         ctxDelOne.addEventListener("click", () => {
           const target = ctxTargetItem;
@@ -7156,15 +7683,67 @@
       if (vp) vp.addEventListener("click", delegateCodeCopy);
     })();
 
-    // 分页按钮手动切换
+    // 分页按钮手动切换（含宽屏分屏与分隔条拖拽）
     document.getElementById("tabBtnLog").addEventListener("click", () => switchTab("log"));
     document.getElementById("tabBtnResult").addEventListener("click", () => switchTab("result"));
+    const btnTabSplit = document.getElementById("tabBtnSplit");
+    if (btnTabSplit) {
+      btnTabSplit.addEventListener("click", () => switchTab(state.activeTab === "split" ? "result" : "split"));
+    }
 
-    // 结果页顶栏「原文/网页」、「新窗口」与「下载」按钮
+    (function initStageSplitResizer() {
+      const savedPct = parseFloat(localStorage.getItem(STORAGE_KEY_SPLIT_W) || "");
+      const initPct = Number.isFinite(savedPct) && savedPct >= 24 && savedPct <= 70 ? savedPct : 42;
+      document.documentElement.style.setProperty("--split-log-w", `${initPct}%`);
+      const handle = document.getElementById("stageSplitResizer");
+      const stageBody = document.getElementById("stageBody");
+      if (!handle || !stageBody) return;
+      let dragging = false;
+      handle.addEventListener("mousedown", (e) => {
+        if (state.activeTab !== "split") return;
+        e.preventDefault();
+        dragging = true;
+        handle.classList.add("dragging");
+        document.body.style.userSelect = "none";
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const rect = stageBody.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = Math.max(24, Math.min(70, ((e.clientX - rect.left) / rect.width) * 100));
+        document.documentElement.style.setProperty("--split-log-w", `${pct.toFixed(1)}%`);
+        localStorage.setItem(STORAGE_KEY_SPLIT_W, pct.toFixed(1));
+      });
+      window.addEventListener("mouseup", () => {
+        if (!dragging) return;
+        dragging = false;
+        handle.classList.remove("dragging");
+        document.body.style.userSelect = "";
+      });
+      handle.addEventListener("dblclick", () => {
+        document.documentElement.style.setProperty("--split-log-w", "42%");
+        localStorage.setItem(STORAGE_KEY_SPLIT_W, "42");
+      });
+      window.addEventListener("resize", () => {
+        if (state.activeTab === "split" && window.innerWidth < 1100) {
+          switchTab("result");
+        } else {
+          syncResultToolbarVisibility();
+        }
+      });
+    })();
+
+    // 结果页顶栏「上一份/下一份」、「打印」、「原文/网页」、「新窗口」与「下载」按钮
+    const btnResultPrev = document.getElementById("btnResultPrev");
+    const btnResultNext = document.getElementById("btnResultNext");
+    const btnResultPrint = document.getElementById("btnResultPrint");
+    if (btnResultPrev) btnResultPrev.addEventListener("click", () => stepResultItem(-1));
+    if (btnResultNext) btnResultNext.addEventListener("click", () => stepResultItem(1));
+    if (btnResultPrint) btnResultPrint.addEventListener("click", printActiveResult);
     document.getElementById("btnResultMode").addEventListener("click", () => {
       if (state.currentResult && state.currentResult.embeddedHtml) {
         state.currentResult.showSource = !state.currentResult.showSource;
-        renderResultPane(state.currentResult);
+        renderResultPane(state.currentResult, true);
       }
     });
     document.getElementById("btnResultDownload").addEventListener("click", () => {
@@ -7793,19 +8372,75 @@
       });
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      if (document.getElementById("confirmModal").classList.contains("open")) {
-        closeConfirmModal();
-      } else if (document.getElementById("qrShareModal").classList.contains("open")) {
-        closeQrShareModal();
-      } else if (document.getElementById("screenBindModal").classList.contains("open")) {
-        document.getElementById("screenBindModal").classList.remove("open");
-      } else if (document.getElementById("cfgModal").classList.contains("open")) {
-        document.getElementById("cfgModal").classList.remove("open");
-      } else if (document.getElementById("historyModal").classList.contains("open")) {
-        document.getElementById("historyModal").classList.remove("open");
+      if (e.key === "Escape") {
+        if (document.getElementById("confirmModal").classList.contains("open")) {
+          closeConfirmModal();
+        } else if (document.getElementById("qrShareModal").classList.contains("open")) {
+          closeQrShareModal();
+        } else if (document.getElementById("screenBindModal").classList.contains("open")) {
+          document.getElementById("screenBindModal").classList.remove("open");
+        } else if (document.getElementById("cfgModal").classList.contains("open")) {
+          document.getElementById("cfgModal").classList.remove("open");
+        } else if (document.getElementById("historyModal").classList.contains("open")) {
+          document.getElementById("historyModal").classList.remove("open");
+        }
+        return;
+      }
+
+      // 弹窗打开时不拦截全局快捷键
+      if (document.querySelector(".modal-mask.open")) return;
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+      const isEditing = tag === "input" || tag === "textarea" || tag === "select" || (e.target && e.target.isContentEditable);
+
+      // Ctrl/Cmd + K：展开侧栏并聚焦历史搜索
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSidebarOpen(true);
+        const sbInp = document.getElementById("sbSearchInput");
+        if (sbInp) { sbInp.focus(); sbInp.select(); }
+        return;
+      }
+      // Alt + 1/2/S：切换 日志 / 结果 / 分屏
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === "1") { e.preventDefault(); switchTab("log"); return; }
+        if (e.key === "2") { e.preventDefault(); switchTab("result"); return; }
+        if (e.key.toLowerCase() === "s" && window.innerWidth >= 1100) {
+          e.preventDefault();
+          switchTab(state.activeTab === "split" ? "result" : "split");
+          return;
+        }
+        if (e.key === "ArrowLeft") { e.preventDefault(); stepResultItem(-1); return; }
+        if (e.key === "ArrowRight") { e.preventDefault(); stepResultItem(1); return; }
+      }
+      // 非输入态按 / 快速聚焦指令输入框
+      if (!isEditing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "/") {
+        const inp = document.getElementById("chatInput");
+        if (inp) { e.preventDefault(); inp.focus(); }
       }
     });
+
+    // 移动端边缘滑动手势：左边缘右滑打开历史侧栏，侧栏内左滑关闭
+    (function initTouchSidebarSwipe() {
+      let sx = 0, sy = 0, tracking = false, fromEdge = false;
+      document.addEventListener("touchstart", (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        if (document.querySelector(".modal-mask.open")) return;
+        const t0 = e.touches[0];
+        sx = t0.clientX; sy = t0.clientY;
+        fromEdge = !sidebarState.open && sx <= 28;
+        tracking = fromEdge || (sidebarState.open && isSidebarFloatingEffective());
+      }, { passive: true });
+      document.addEventListener("touchend", (e) => {
+        if (!tracking || !e.changedTouches || !e.changedTouches.length) return;
+        tracking = false;
+        const t1 = e.changedTouches[0];
+        const dx = t1.clientX - sx;
+        const dy = Math.abs(t1.clientY - sy);
+        if (dy > 56) return;
+        if (fromEdge && dx > 60) setSidebarOpen(true);
+        else if (!fromEdge && sidebarState.open && isSidebarFloatingEffective() && dx < -60) setSidebarOpen(false);
+      }, { passive: true });
+    })();
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible" && !state.manualDisconnect && isCfgValid(state.cfg)) {
