@@ -43,6 +43,7 @@
       --radius-btn: 6px;
       --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.36);
       --chat-pane-w: 46%;
+      --sidebar-w: 268px;
       --font-sans: "Inter", "Segoe UI", "Roboto", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
       --font-mono: "JetBrains Mono", "Fira Code", Consolas, ui-monospace, monospace;
       accent-color: var(--accent);
@@ -205,9 +206,282 @@
     }
     .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
+    /* ==================== 工作区外壳：左侧历史问答栏（可嵌入/可悬浮/可显隐） + 主工作台 ==================== */
+    .body-shell {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* 左侧历史问答侧边栏 */
+    .hist-sidebar {
+      width: var(--sidebar-w);
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-surface);
+      border-right: var(--border-strong);
+      position: relative;
+      z-index: 30;
+      min-height: 0;
+      transition: width 200ms cubic-bezier(0.2, 0, 0, 1), transform 200ms cubic-bezier(0.2, 0, 0, 1), opacity 180ms ease;
+    }
+    .body-shell.sb-hidden .hist-sidebar {
+      display: none;
+    }
+    /* 悬浮模式：脱离文档流覆盖在左侧，不挤压主区 */
+    .body-shell.sb-floating .hist-sidebar {
+      position: absolute;
+      left: 8px;
+      top: 8px;
+      bottom: 8px;
+      width: min(var(--sidebar-w), calc(100vw - 24px));
+      border: var(--border-strong);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+      z-index: 45;
+    }
+    .sidebar-backdrop {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      background: rgba(4, 8, 18, 0.56);
+    }
+    .body-shell.sb-floating:not(.sb-hidden) .sidebar-backdrop {
+      display: block;
+    }
+
+    /* 侧栏右缘 6px 隐形拖拽调宽热区（嵌入态与悬浮态均可用） */
+    .sidebar-resizer {
+      position: absolute;
+      top: 0;
+      right: -3px;
+      bottom: 0;
+      width: 6px;
+      cursor: col-resize;
+      z-index: 20;
+      user-select: none;
+    }
+    .sidebar-resizer::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 2px;
+      width: 2px;
+      background: transparent;
+      transition: background 150ms ease;
+    }
+    .sidebar-resizer:hover::after,
+    .sidebar-resizer.is-dragging::after {
+      background: var(--accent);
+    }
+    body.is-resizing-col {
+      cursor: col-resize !important;
+      user-select: none !important;
+    }
+    body.is-resizing-col .hist-sidebar {
+      transition: none !important;
+    }
+    body.is-resizing-col .result-iframe {
+      pointer-events: none;
+    }
+
+    .sb-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      height: 36px;
+      padding: 0 8px 0 10px;
+      border-bottom: var(--border);
+      flex-shrink: 0;
+    }
+    .sb-title-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .sb-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sb-count {
+      font-size: 10.5px;
+      font-family: var(--font-mono);
+      padding: 0 5px;
+      height: 16px;
+      line-height: 16px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+    .sb-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .icon-btn:hover {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+    .icon-btn.is-active {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.28);
+      color: var(--accent);
+    }
+    .icon-btn svg { width: 14px; height: 14px; }
+
+    .sb-search-bar {
+      padding: 6px 8px;
+      border-bottom: var(--border);
+      flex-shrink: 0;
+    }
+    .sb-search-input {
+      width: 100%;
+      height: 26px;
+      padding: 0 8px;
+      font-size: 12px;
+      background: var(--bg-canvas);
+      border: var(--border-strong);
+      border-radius: 6px;
+      outline: none;
+    }
+    .sb-search-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.16);
+    }
+
+    .sb-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      position: relative;
+    }
+    /* 滑动指示器（GPU 合成） */
+    .sb-indicator {
+      position: absolute;
+      left: 6px;
+      top: 0;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--accent);
+      pointer-events: none;
+      opacity: 0;
+      z-index: 2;
+      transform: translate3d(0, 0, 0);
+      transition: transform 200ms cubic-bezier(0.2, 0, 0, 1), height 200ms cubic-bezier(0.2, 0, 0, 1), opacity 150ms ease;
+    }
+    .sb-indicator.is-ready { opacity: 1; }
+
+    .sb-item {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 7px 8px 7px 11px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .sb-item:hover {
+      background: var(--bg-elevated);
+      border-color: rgba(255, 255, 255, 0.08);
+    }
+    .sb-item.is-selected {
+      background: var(--bg-selected);
+      border-color: rgba(56, 189, 248, 0.25);
+    }
+    .sb-item-q {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-primary);
+      line-height: 1.38;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .sb-item-ans {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sb-item-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+    .sb-badge {
+      display: inline-flex;
+      align-items: center;
+      height: 15px;
+      padding: 0 5px;
+      border-radius: 4px;
+      font-size: 9.5px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+    .sb-badge-html { background: var(--accent-soft); color: var(--accent); }
+    .sb-badge-pdf { background: var(--danger-soft); color: var(--danger); }
+    .sb-badge-docx { background: var(--ok-soft); color: var(--ok); }
+    .sb-badge-work { background: var(--warn-soft); color: var(--warn); }
+    .sb-badge-err { background: var(--danger-soft); color: var(--danger); }
+
+    .sb-empty {
+      margin: auto;
+      padding: 20px 10px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
     /* ==================== 主工作台：全端统一上下结构 + 单行双分页标签 ==================== */
     .workspace {
       flex: 1;
+      min-width: 0;
       min-height: 0;
       display: flex;
       flex-direction: column;
@@ -873,6 +1147,12 @@
     <!-- 顶栏 -->
     <header class="topbar">
       <div class="topbar-left">
+        <button id="btnToggleSidebar" class="icon-btn" type="button" data-i18n-title="sidebar.toggle" title="显示/隐藏历史栏" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+            <line x1="9" y1="3" x2="9" y2="21"></line>
+          </svg>
+        </button>
         <span class="brand-badge">
           <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
@@ -924,8 +1204,48 @@
       </div>
     </div>
 
-    <!-- ==================== 主工作台（全端统一上下结构 + 双分页标签） ==================== -->
-    <main class="workspace" id="workspace">
+    <!-- ==================== 主体外壳：左侧历史问答栏（可嵌入/可悬浮/可显隐） + 右侧工作台 ==================== -->
+    <div class="body-shell sb-hidden" id="bodyShell">
+      <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+      <aside class="hist-sidebar" id="histSidebar" aria-label="History Sidebar">
+        <div class="sb-head">
+          <div class="sb-title-wrap">
+            <span class="sb-title" data-i18n="sidebar.title">历史问答</span>
+            <span class="sb-count" id="sbCount">0</span>
+          </div>
+          <div class="sb-actions">
+            <button id="btnSidebarSync" class="icon-btn" type="button" data-i18n-title="sidebar.sync" title="同步电脑端历史">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              </svg>
+            </button>
+            <button id="btnSidebarMode" class="icon-btn" type="button" data-i18n-title="sidebar.float" title="切换悬浮/嵌入">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 17v5"></path>
+                <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+              </svg>
+            </button>
+            <button id="btnSidebarClose" class="icon-btn" type="button" data-i18n-title="sidebar.hide" title="隐藏侧栏">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div class="sb-search-bar">
+          <input id="sbSearchInput" class="sb-search-input" type="search" data-i18n-placeholder="sidebar.search" placeholder="筛选历史问题..." />
+        </div>
+        <div class="sb-list" id="sbList" role="listbox">
+          <div class="sb-indicator" id="sbIndicator"></div>
+        </div>
+        <div class="sidebar-resizer" id="sidebarResizer" data-i18n-title="resizer.tip" title="拖拽调整宽度，双击复位"></div>
+      </aside>
+
+      <!-- ==================== 主工作台（全端统一上下结构 + 双分页标签） ==================== -->
+      <main class="workspace" id="workspace">
       <!-- 顶部单行分页栏：左侧 日志/结果 切换，右侧结果直览工具 -->
       <div class="stage-tab-bar">
         <div class="tab-group" role="tablist">
@@ -996,7 +1316,8 @@
           <button id="btnSend" class="btn btn-primary input-btn-sq" type="button" data-i18n="btn.send">发送</button>
         </div>
       </footer>
-    </main>
+      </main>
+    </div>
   </div>
 
   <!-- 历史信息查询弹窗 -->
@@ -1117,6 +1438,14 @@
     const I18N_DICT = {
       "zh-CN": {
         "app.title": "秦岭 MCP 控制台",
+        "sidebar.title": "历史问答",
+        "sidebar.toggle": "显示/隐藏历史栏",
+        "sidebar.dock": "切换为嵌入侧栏",
+        "sidebar.float": "切换为悬浮抽屉",
+        "sidebar.hide": "隐藏侧栏",
+        "sidebar.search": "筛选历史问题...",
+        "sidebar.sync": "同步电脑端历史",
+        "sidebar.empty": "暂无历史问答",
         "pane.chat": "对话与过程日志",
         "pane.result": "结果直览",
         "resizer.tip": "拖拽调整宽度，双击复位",
@@ -1195,6 +1524,14 @@
       },
       "en-US": {
         "app.title": "Qinling MCP Console",
+        "sidebar.title": "History",
+        "sidebar.toggle": "Show/Hide History Sidebar",
+        "sidebar.dock": "Dock Sidebar",
+        "sidebar.float": "Float Sidebar",
+        "sidebar.hide": "Hide Sidebar",
+        "sidebar.search": "Filter questions...",
+        "sidebar.sync": "Sync PC History",
+        "sidebar.empty": "No history yet",
         "pane.chat": "Chat & Process Logs",
         "pane.result": "Result Preview",
         "resizer.tip": "Drag to resize, double-click to reset",
@@ -1273,6 +1610,14 @@
       },
       "ru-RU": {
         "app.title": "Консоль Qinling MCP",
+        "sidebar.title": "История",
+        "sidebar.toggle": "Показать/скрыть панель истории",
+        "sidebar.dock": "Закрепить панель",
+        "sidebar.float": "Плавающая панель",
+        "sidebar.hide": "Скрыть панель",
+        "sidebar.search": "Фильтр запросов...",
+        "sidebar.sync": "Синхр. с ПК",
+        "sidebar.empty": "История пуста",
         "pane.chat": "Чат и журнал",
         "pane.result": "Просмотр отчёта",
         "resizer.tip": "Перетащите для ширины, двойной клик — сброс",
@@ -1383,6 +1728,7 @@
       if (document.getElementById("historyModal").classList.contains("open")) {
         renderHistoryTable();
       }
+      renderHistorySidebar(true);
     }
 
     /* ==================== 2. 跨语言规范 JSON、SHA-256 与 HMAC-SHA256 ==================== */
@@ -1766,6 +2112,7 @@
       }
       const embeddedHtml = !fileRecord ? extractEmbeddedHtml(msg.text || "") : null;
       state.currentResult = {
+        reqId: msg.reqId || msg.id || "",
         title: (embeddedHtml && embeddedHtml.title) || msg.promptText || msg.file?.filename || "Result",
         text: msg.text || "",
         fileMeta: msg.file || null,
@@ -1773,8 +2120,10 @@
         embeddedHtml,
         showSource: false
       };
+      state.activeSidebarKey = msg.reqId || msg.id || "";
       await renderResultPane(state.currentResult);
       updateTabBadges();
+      renderHistorySidebar(false);
       if (autoSwitch) {
         switchTab("result");
       }
@@ -2327,6 +2676,7 @@
       });
 
       updateTabBadges();
+      renderHistorySidebar(true);
       if (autoScroll || atBottom) {
         scrollFeedBottom();
       }
@@ -2648,6 +2998,7 @@
       if (document.getElementById("historyModal").classList.contains("open")) {
         renderHistoryTable();
       }
+      renderHistorySidebar(true);
     }
 
     async function handleRespPacket(pkt) {
@@ -2663,6 +3014,7 @@
           state.remoteHistory = pkt.data.items;
           document.getElementById("histScope").value = "remote";
           renderHistoryTable();
+          renderHistorySidebar(true);
         } else {
           showToast(pkt.msg || "history_list error");
         }
@@ -2920,6 +3272,323 @@
       }
     }
 
+    /* ==================== 9B. 左侧历史问答导航栏（可悬浮 / 可嵌入 / 可显隐 / 拖拽调宽 / 滑动指示器） ==================== */
+    const STORAGE_KEY_SB_OPEN = "rc_proto_sb_open_v1";
+    const STORAGE_KEY_SB_MODE = "rc_proto_sb_mode_v1";
+    const STORAGE_KEY_SB_W = "rc_proto_sb_w_v1";
+
+    const sidebarState = {
+      open: (() => {
+        const saved = localStorage.getItem(STORAGE_KEY_SB_OPEN);
+        if (saved === "1") return true;
+        if (saved === "0") return false;
+        return window.innerWidth >= 1024;
+      })(),
+      mode: localStorage.getItem(STORAGE_KEY_SB_MODE) === "floating" ? "floating" : "docked",
+      width: (() => {
+        const w = parseInt(localStorage.getItem(STORAGE_KEY_SB_W) || "", 10);
+        return Number.isFinite(w) && w >= 196 && w <= 420 ? w : 268;
+      })()
+    };
+
+    function isSidebarFloatingEffective() {
+      return sidebarState.mode === "floating" || window.innerWidth < 768;
+    }
+
+    function applySidebarLayout() {
+      const shell = document.getElementById("bodyShell");
+      const btnToggle = document.getElementById("btnToggleSidebar");
+      const btnMode = document.getElementById("btnSidebarMode");
+      if (!shell) return;
+
+      document.documentElement.style.setProperty("--sidebar-w", `${sidebarState.width}px`);
+      const floating = isSidebarFloatingEffective();
+      shell.classList.toggle("sb-hidden", !sidebarState.open);
+      shell.classList.toggle("sb-floating", floating);
+
+      if (btnToggle) {
+        btnToggle.classList.toggle("is-active", sidebarState.open);
+        btnToggle.setAttribute("aria-expanded", String(sidebarState.open));
+      }
+      if (btnMode) {
+        const pinned = sidebarState.mode === "docked";
+        btnMode.classList.toggle("is-active", pinned);
+        btnMode.title = pinned ? t("sidebar.float") : t("sidebar.dock");
+      }
+      if (sidebarState.open) {
+        requestAnimationFrame(() => syncSidebarIndicator(true));
+      }
+    }
+
+    function setSidebarOpen(nextOpen) {
+      sidebarState.open = Boolean(nextOpen);
+      localStorage.setItem(STORAGE_KEY_SB_OPEN, sidebarState.open ? "1" : "0");
+      applySidebarLayout();
+    }
+
+    function toggleSidebarMode() {
+      sidebarState.mode = sidebarState.mode === "docked" ? "floating" : "docked";
+      localStorage.setItem(STORAGE_KEY_SB_MODE, sidebarState.mode);
+      applySidebarLayout();
+    }
+
+    function syncSidebarIndicator(instant = false) {
+      const listEl = document.getElementById("sbList");
+      const indEl = document.getElementById("sbIndicator");
+      if (!listEl || !indEl) return;
+      const activeEl = listEl.querySelector(".sb-item.is-selected");
+      if (!activeEl) {
+        indEl.style.opacity = "0";
+        indEl.classList.remove("is-ready");
+        return;
+      }
+      const listRect = listEl.getBoundingClientRect();
+      const itemRect = activeEl.getBoundingClientRect();
+      const y = itemRect.top - listRect.top + listEl.scrollTop + 6;
+      const h = Math.max(16, itemRect.height - 12);
+      if (instant) indEl.style.transition = "none";
+      indEl.style.transform = `translate3d(0, ${Math.round(y)}px, 0)`;
+      indEl.style.height = `${Math.round(h)}px`;
+      indEl.style.opacity = "1";
+      indEl.classList.add("is-ready");
+      if (instant) {
+        indEl.getBoundingClientRect();
+        indEl.style.transition = "";
+      }
+    }
+
+    function stripMdBrief(str) {
+      return String(str || "")
+        .replace(/```[\s\S]*?```/g, " ")
+        .replace(/[#>*_`~|\-]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function collectSidebarItems() {
+      const kw = (document.getElementById("sbSearchInput")?.value || "").trim().toLowerCase();
+      const seenReq = new Set();
+      const items = [];
+
+      // 1) 本地历史问答（按时间倒序）
+      state.messages
+        .filter((m) => m.role === "pc")
+        .slice()
+        .reverse()
+        .forEach((m) => {
+          const key = m.reqId || m.id;
+          if (m.reqId) seenReq.add(m.reqId);
+          const prompt = (m.promptText || "").trim() || "—";
+          const brief = stripMdBrief(m.text || "");
+          const fmt = ((m.file && m.file.format) || (m.file && m.file.filename && m.file.filename.split(".").pop()) || m.outputFormat || "txt").toLowerCase();
+          const hasEmbedded = Boolean(extractEmbeddedHtml(m.text || ""));
+          items.push({
+            key,
+            prompt,
+            brief: brief || (m.status === "working" ? t("prog.working") : "—"),
+            timeLabel: formatDateTime(m.createdAt).slice(5),
+            status: m.status || "done",
+            fmt: hasEmbedded && fmt === "none" ? "html" : (fmt === "none" ? "txt" : fmt),
+            file: m.file || null,
+            msg: m,
+            remote: null
+          });
+        });
+
+      // 2) 融合已同步的电脑端历史（去重）
+      (state.remoteHistory || []).forEach((r) => {
+        const key = r.req_id || "";
+        if (key && seenReq.has(key)) return;
+        const prompt = (r.user_text || "").trim() || "—";
+        const brief = stripMdBrief(r.reply_text || "");
+        const fmt = (r.filename ? r.filename.split(".").pop() : (r.output_format || "txt")).toLowerCase();
+        items.push({
+          key: key || `rem_${r.created_ts || Math.random()}`,
+          prompt,
+          brief: brief || "—",
+          timeLabel: (r.created_at || "—").slice(5, 16),
+          status: r.status === "ok" ? "done" : (r.status || "done"),
+          fmt: fmt === "none" ? "txt" : fmt,
+          file: r.file_id ? { file_id: r.file_id, filename: r.filename, format: fmt } : null,
+          msg: null,
+          remote: r
+        });
+      });
+
+      if (!kw) return items;
+      return items.filter((it) => `${it.prompt} ${it.brief} ${(it.file && it.file.filename) || ""}`.toLowerCase().includes(kw));
+    }
+
+    async function openSidebarItem(item) {
+      state.activeSidebarKey = item.key;
+      renderHistorySidebar(false);
+
+      if (item.msg) {
+        if (item.msg.file && item.msg.file.file_id && !item.msg.file.cached && !item.msg.file.receiving) {
+          requestRemoteFile(item.msg.file.file_id, item.msg.id);
+        } else {
+          await loadResultForMessage(item.msg, true);
+        }
+      } else if (item.file && item.file.file_id) {
+        const ok = await loadResultByFileId(item.file.file_id, item.remote?.reply_text || "", true);
+        if (!ok) {
+          requestRemoteFile(item.file.file_id);
+        }
+      } else if (item.remote) {
+        const embeddedHtml = extractEmbeddedHtml(item.remote.reply_text || "");
+        state.currentResult = {
+          reqId: item.key,
+          title: item.prompt,
+          text: item.remote.reply_text || "",
+          embeddedHtml,
+          showSource: false,
+          fileMeta: null,
+          fileRecord: null
+        };
+        await renderResultPane(state.currentResult);
+        updateTabBadges();
+        switchTab("result");
+      }
+
+      if (isSidebarFloatingEffective()) {
+        setSidebarOpen(false);
+      }
+    }
+
+    function renderHistorySidebar(instantIndicator = false) {
+      const listEl = document.getElementById("sbList");
+      const countEl = document.getElementById("sbCount");
+      if (!listEl) return;
+
+      const items = collectSidebarItems();
+      if (countEl) countEl.textContent = String(items.length);
+
+      let indEl = document.getElementById("sbIndicator");
+      listEl.innerHTML = "";
+      if (!indEl) {
+        indEl = document.createElement("div");
+        indEl.id = "sbIndicator";
+        indEl.className = "sb-indicator";
+      }
+      listEl.appendChild(indEl);
+
+      if (items.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "sb-empty";
+        empty.textContent = t("sidebar.empty");
+        listEl.appendChild(empty);
+        syncSidebarIndicator(true);
+        return;
+      }
+
+      items.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sb-item" + (state.activeSidebarKey === item.key ? " is-selected" : "");
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(state.activeSidebarKey === item.key));
+        btn.title = item.prompt;
+
+        let badgeCls = "sb-badge";
+        let badgeTxt = item.fmt.toUpperCase();
+        if (item.status === "working") {
+          badgeCls += " sb-badge-work";
+          badgeTxt = t("prog.working");
+        } else if (item.status === "error" || item.status === "cancelled") {
+          badgeCls += " sb-badge-err";
+          badgeTxt = item.status === "cancelled" ? t("prog.cancelled") : t("prog.failed");
+        } else if (item.fmt === "html") {
+          badgeCls += " sb-badge-html";
+        } else if (item.fmt === "pdf") {
+          badgeCls += " sb-badge-pdf";
+        } else if (item.fmt === "docx") {
+          badgeCls += " sb-badge-docx";
+        }
+
+        btn.innerHTML =
+          `<div class="sb-item-q">${escapeHtml(item.prompt)}</div>` +
+          `<div class="sb-item-ans">${escapeHtml(item.brief)}</div>` +
+          `<div class="sb-item-meta"><span>${escapeHtml(item.timeLabel)}</span><span class="${badgeCls}">${escapeHtml(badgeTxt)}</span></div>`;
+
+        btn.addEventListener("click", () => openSidebarItem(item));
+        listEl.appendChild(btn);
+      });
+
+      requestAnimationFrame(() => syncSidebarIndicator(instantIndicator));
+    }
+
+    function initHistorySidebar() {
+      const btnToggle = document.getElementById("btnToggleSidebar");
+      const btnMode = document.getElementById("btnSidebarMode");
+      const btnClose = document.getElementById("btnSidebarClose");
+      const btnSync = document.getElementById("btnSidebarSync");
+      const backdrop = document.getElementById("sidebarBackdrop");
+      const searchInput = document.getElementById("sbSearchInput");
+      const resizer = document.getElementById("sidebarResizer");
+      const listEl = document.getElementById("sbList");
+
+      if (btnToggle) btnToggle.addEventListener("click", () => setSidebarOpen(!sidebarState.open));
+      if (btnMode) btnMode.addEventListener("click", toggleSidebarMode);
+      if (btnClose) btnClose.addEventListener("click", () => setSidebarOpen(false));
+      if (backdrop) backdrop.addEventListener("click", () => setSidebarOpen(false));
+      if (btnSync) btnSync.addEventListener("click", requestRemoteHistory);
+      if (searchInput) searchInput.addEventListener("input", () => renderHistorySidebar(true));
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && sidebarState.open && isSidebarFloatingEffective()) {
+          setSidebarOpen(false);
+        }
+      });
+
+      if (listEl) {
+        listEl.addEventListener("scroll", () => syncSidebarIndicator(true), { passive: true });
+        if (typeof ResizeObserver !== "undefined") {
+          new ResizeObserver(() => syncSidebarIndicator(true)).observe(listEl);
+        }
+      }
+
+      if (resizer) {
+        let dragging = false;
+        let startX = 0;
+        let startW = sidebarState.width;
+
+        resizer.addEventListener("pointerdown", (e) => {
+          dragging = true;
+          startX = e.clientX;
+          startW = sidebarState.width;
+          resizer.setPointerCapture(e.pointerId);
+          resizer.classList.add("is-dragging");
+          document.body.classList.add("is-resizing-col");
+          e.preventDefault();
+        });
+        resizer.addEventListener("pointermove", (e) => {
+          if (!dragging) return;
+          const nextW = Math.max(196, Math.min(420, Math.round(startW + (e.clientX - startX))));
+          sidebarState.width = nextW;
+          document.documentElement.style.setProperty("--sidebar-w", `${nextW}px`);
+        });
+        const endDrag = () => {
+          if (!dragging) return;
+          dragging = false;
+          resizer.classList.remove("is-dragging");
+          document.body.classList.remove("is-resizing-col");
+          localStorage.setItem(STORAGE_KEY_SB_W, String(sidebarState.width));
+          syncSidebarIndicator(true);
+        };
+        resizer.addEventListener("pointerup", endDrag);
+        resizer.addEventListener("pointercancel", endDrag);
+        resizer.addEventListener("dblclick", () => {
+          sidebarState.width = 268;
+          localStorage.setItem(STORAGE_KEY_SB_W, "268");
+          document.documentElement.style.setProperty("--sidebar-w", "268px");
+          syncSidebarIndicator(true);
+        });
+      }
+
+      window.addEventListener("resize", () => applySidebarLayout());
+      applySidebarLayout();
+    }
+
     /* ==================== 10. 弹窗与交互事件绑定 ==================== */
     function openConfigModal() {
       document.getElementById("cfgUrl").value = state.cfg.url;
@@ -3121,11 +3790,13 @@
 
     /* ==================== 11. 初始化启动 ==================== */
     (async function boot() {
+      initHistorySidebar();
       initVoiceInput();
       await localDb.init();
       state.messages = await localDb.getAllMsgs();
       applyI18n();
       renderChatFeed(true);
+      renderHistorySidebar(true);
 
       // 若已有历史完成结果，默认预加载最近一条至「结果」页（避免空态）
       const lastDone = state.messages.slice().reverse().find((m) => m.role === "pc" && m.status === "done");
