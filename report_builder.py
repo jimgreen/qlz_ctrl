@@ -376,6 +376,10 @@ def render_html(report: ReportContent) -> str:
       --accent-soft: rgba(56, 189, 248, 0.12);
       --warn: #FBBF24;
       --warn-soft: rgba(251, 191, 36, 0.12);
+      --md-code-bg: #0B1220;
+      --md-code-fg: #7DD3FC;
+      --md-pre-fg: #E2E8F0;
+      --scrollbar-thumb: #334155;
       --border: 1px solid rgba(255, 255, 255, 0.09);
       --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", "Segoe UI", Arial, sans-serif;
       --font-mono: "JetBrains Mono", "Fira Code", Consolas, ui-monospace, monospace;
@@ -391,9 +395,9 @@ def render_html(report: ReportContent) -> str:
       line-height: 1.65;
       -webkit-font-smoothing: antialiased;
     }}
-    * {{ scrollbar-width: thin; scrollbar-color: #334155 var(--bg-surface); }}
+    * {{ scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--bg-surface); }}
     ::-webkit-scrollbar {{ width: 6px; height: 6px; }}
-    ::-webkit-scrollbar-thumb {{ background: #334155; border-radius: 3px; }}
+    ::-webkit-scrollbar-thumb {{ background: var(--scrollbar-thumb); border-radius: 3px; }}
 
     .doc-shell {{
       width: 100%;
@@ -414,7 +418,7 @@ def render_html(report: ReportContent) -> str:
     .doc-header h1 {{
       font-size: 17px;
       font-weight: 700;
-      color: #FFFFFF;
+      color: var(--text-primary);
       letter-spacing: 0.01em;
     }}
     .doc-meta {{
@@ -480,7 +484,7 @@ def render_html(report: ReportContent) -> str:
     .card-title, .chart-title {{
       font-size: 13.5px;
       font-weight: 600;
-      color: #E2E8F0;
+      color: var(--text-primary);
       margin-bottom: 9px;
       padding-bottom: 5px;
       border-bottom: var(--border);
@@ -488,28 +492,28 @@ def render_html(report: ReportContent) -> str:
 
     /* 内联 SVG 可视化图表 */
     .bar-svg {{ width: 100%; height: auto; display: block; }}
-    .svg-lbl {{ fill: #CBD5E1; font-size: 12px; font-family: var(--font-sans); }}
-    .svg-track {{ fill: #1E293B; }}
-    .svg-val {{ fill: #F8FAFC; font-size: 12px; font-weight: 600; font-family: var(--font-mono); }}
+    .svg-lbl {{ fill: var(--text-secondary); font-size: 12px; font-family: var(--font-sans); }}
+    .svg-track {{ fill: var(--bg-subtle); }}
+    .svg-val {{ fill: var(--text-primary); font-size: 12px; font-weight: 600; font-family: var(--font-mono); }}
 
     /* Markdown 富文本排版 */
     .md-body {{ display: flex; flex-direction: column; gap: 8px; }}
     .md-body h2 {{ font-size: 14.5px; font-weight: 600; color: var(--accent); margin-top: 4px; }}
-    .md-body h3, .md-body h4 {{ font-size: 13.5px; font-weight: 600; color: #FFFFFF; margin-top: 4px; }}
-    .md-body p {{ color: #E2E8F0; word-break: break-word; }}
-    .md-body strong {{ color: #FFFFFF; font-weight: 600; }}
+    .md-body h3, .md-body h4 {{ font-size: 13.5px; font-weight: 600; color: var(--text-primary); margin-top: 4px; }}
+    .md-body p {{ color: var(--text-primary); word-break: break-word; }}
+    .md-body strong {{ color: var(--text-primary); font-weight: 600; }}
     .md-body hr {{ border: 0; border-top: var(--border); margin: 4px 0; }}
     .md-body ul, .md-body ol {{ padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }}
-    .md-body li {{ color: #E2E8F0; }}
+    .md-body li {{ color: var(--text-primary); }}
     .md-body li::marker {{ color: var(--accent); }}
     .md-body code {{
       font-family: var(--font-mono);
       font-size: 12px;
       padding: 1px 5px;
       border-radius: 4px;
-      background: #0B1220;
+      background: var(--md-code-bg);
       border: var(--border);
-      color: #7DD3FC;
+      color: var(--md-code-fg);
       font-variant-numeric: tabular-nums;
     }}
     .callout {{
@@ -517,13 +521,13 @@ def render_html(report: ReportContent) -> str:
       border-left: 3px solid var(--accent);
       background: var(--accent-soft);
       border-radius: 0 6px 6px 0;
-      color: #E2E8F0;
+      color: var(--text-primary);
       font-size: 12.5px;
     }}
     .callout-warn {{
       border-left-color: var(--warn);
       background: var(--warn-soft);
-      color: #FEF3C7;
+      color: var(--warn);
     }}
 
     .tbl-wrap {{ overflow-x: auto; border: var(--border); border-radius: 6px; }}
@@ -546,8 +550,8 @@ def render_html(report: ReportContent) -> str:
     td.empty {{ text-align: center; color: var(--text-secondary); }}
 
     .code-box {{
-      background: #090D16;
-      color: #E2E8F0;
+      background: var(--md-code-bg);
+      color: var(--md-pre-fg);
       border: var(--border);
       padding: 10px 12px;
       border-radius: 6px;

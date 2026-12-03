@@ -606,7 +606,7 @@
 
     /* 结果展示视口 */
     .result-viewport { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-canvas); overflow: hidden; position: relative; }
-    .result-iframe { flex: 1; width: 100%; height: 100%; border: 0; background: #FFFFFF; }
+    .result-iframe { flex: 1; width: 100%; height: 100%; border: 0; background: var(--bg-canvas); }
     .result-doc-view { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
     .result-text-card { background: var(--bg-surface); border: var(--border-strong); border-radius: 9px; padding: 14px 16px; }
     .result-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-muted); font-family: var(--font-mono); font-size: 13px; }
@@ -1757,6 +1757,155 @@
       return ok;
     }
 
+    const LIGHT_THEMES = new Set(["arctic-frost", "slate-daylight", "minimalist-light", "warm-paper", "bento-grid", "editorial"]);
+
+    function buildHostThemePayload() {
+      const cs = getComputedStyle(document.documentElement);
+      const g = (name, fb = "") => (cs.getPropertyValue(name) || "").trim() || fb;
+      const isLight = LIGHT_THEMES.has(currentTheme);
+      const bgCanvas = g("--bg-canvas", isLight ? "#F8FAFC" : "#0B0F19");
+      const bgSurface = g("--bg-surface", isLight ? "#FFFFFF" : "#111827");
+      const bgElevated = g("--bg-elevated", bgSurface);
+      const bgSubtle = g("--bg-subtle", isLight ? "#F1F5F9" : "#1E293B");
+      const bgHover = g("--bg-hover", bgSubtle);
+      const bgSelected = g("--bg-selected", g("--accent-soft"));
+      const tableStripe = g("--table-stripe", bgElevated);
+      const tableHover = g("--table-hover", bgHover);
+      const textPrimary = g("--text-primary", isLight ? "#0F172A" : "#F8FAFC");
+      const textSecondary = g("--text-secondary", isLight ? "#475569" : "#94A3B8");
+      const textMuted = g("--text-muted", textSecondary);
+      const accent = g("--accent", "#38BDF8");
+      const accentHover = g("--accent-hover", accent);
+      const accentSoft = g("--accent-soft", bgSelected);
+      const accentFg = g("--accent-fg", isLight ? "#FFFFFF" : "#06101C");
+      const ok = g("--ok", "#34D399");
+      const okSoft = g("--ok-soft");
+      const warn = g("--warn", "#FBBF24");
+      const warnSoft = g("--warn-soft");
+      const danger = g("--danger", "#FB7185");
+      const dangerSoft = g("--danger-soft");
+      const border = g("--border", isLight ? "1px solid #E2E8F0" : "1px solid rgba(255,255,255,0.08)");
+      const borderStrong = g("--border-strong", border);
+      const borderColMatch = border.match(/(?:rgba?\([^)]+\)|#[0-9a-fA-F]{3,8})\s*$/);
+      const borderColor = borderColMatch ? borderColMatch[0] : (isLight ? "#CBD5E1" : "rgba(255,255,255,0.10)");
+      const gridLine = isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.07)";
+      const tooltipBg = isLight ? "rgba(255, 255, 255, 0.96)" : "rgba(15, 23, 42, 0.96)";
+      const mdCodeBg = g("--md-code-bg", bgSubtle);
+      const mdCodeFg = g("--md-code-fg", accent);
+      const mdPreFg = g("--md-pre-fg", textPrimary);
+      const mdHeading = g("--md-heading", textPrimary);
+      const mdHeadingSub = g("--md-heading-sub", textPrimary);
+      const scrollThumb = g("--scrollbar-thumb", isLight ? "#CBD5E1" : "#334155");
+      const scrollThumbHover = g("--scrollbar-thumb-hover", scrollThumb);
+      const radiusCard = g("--radius-card", "10px");
+      const radiusBtn = g("--radius-btn", "6px");
+      const shadowCard = g("--shadow-card", "none");
+
+      const cssText = `
+        :root, html, html[data-theme] {
+          color-scheme: ${isLight ? "light" : "dark"} !important;
+          --bg-canvas: ${bgCanvas} !important;
+          --bg-surface: ${bgSurface} !important;
+          --bg-elevated: ${bgElevated} !important;
+          --bg-subtle: ${bgSubtle} !important;
+          --bg-hover: ${bgHover} !important;
+          --bg-selected: ${bgSelected} !important;
+          --bg: ${bgCanvas} !important;
+          --bg-card: ${bgSurface} !important;
+          --panel: ${bgSurface} !important;
+          --card: ${bgSurface} !important;
+          --surface: ${bgSurface} !important;
+          --table-stripe: ${tableStripe} !important;
+          --table-hover: ${tableHover} !important;
+          --text-primary: ${textPrimary} !important;
+          --text-secondary: ${textSecondary} !important;
+          --text-muted: ${textMuted} !important;
+          --text-tertiary: ${textMuted} !important;
+          --text: ${textPrimary} !important;
+          --muted: ${textSecondary} !important;
+          --accent: ${accent} !important;
+          --accent-hover: ${accentHover} !important;
+          --accent-soft: ${accentSoft} !important;
+          --accent-fg: ${accentFg} !important;
+          --ok: ${ok} !important;
+          --ok-soft: ${okSoft} !important;
+          --warn: ${warn} !important;
+          --warn-soft: ${warnSoft} !important;
+          --danger: ${danger} !important;
+          --danger-soft: ${dangerSoft} !important;
+          --border: ${border} !important;
+          --border-strong: ${borderStrong} !important;
+          --border-color: ${borderColor} !important;
+          --grid-line: ${gridLine} !important;
+          --tooltip-bg: ${tooltipBg} !important;
+          --tooltip-border: ${borderColor} !important;
+          --md-heading: ${mdHeading} !important;
+          --md-heading-sub: ${mdHeadingSub} !important;
+          --md-code-bg: ${mdCodeBg} !important;
+          --md-code-fg: ${mdCodeFg} !important;
+          --md-pre-fg: ${mdPreFg} !important;
+          --scroll-track: ${bgCanvas} !important;
+          --scroll-thumb: ${scrollThumb} !important;
+          --scroll-thumb-hover: ${scrollThumbHover} !important;
+          --scrollbar-thumb: ${scrollThumb} !important;
+          --scrollbar-thumb-hover: ${scrollThumbHover} !important;
+          --radius-card: ${radiusCard} !important;
+          --radius-btn: ${radiusBtn} !important;
+          --shadow-card: ${shadowCard} !important;
+        }
+        html, body { background: ${bgCanvas} !important; color: ${textPrimary} !important; }
+        .doc-header h1, .card-title, .chart-title, .md-body h1, .md-body h3, .md-body h4, .md-body strong { color: ${mdHeading} !important; }
+        .md-body p, .md-body li, .callout { color: ${textPrimary} !important; }
+        .md-body code { background: ${mdCodeBg} !important; color: ${mdCodeFg} !important; }
+        .code-box { background: ${mdCodeBg} !important; color: ${mdPreFg} !important; }
+        .callout-warn { color: ${warn} !important; }
+        .svg-lbl { fill: ${textSecondary} !important; }
+        .svg-track { fill: ${bgSubtle} !important; }
+        .svg-val { fill: ${textPrimary} !important; }
+      `;
+      return { type: "ql-theme-sync", theme: currentTheme, isLight, cssText };
+    }
+
+    function injectThemeIntoReportHtml(rawHtml) {
+      const payload = buildHostThemePayload();
+      const styleTag = `<style id="__ql_host_theme_style__">${payload.cssText}</style>`;
+      const bridgeScript =
+        `<script id="__ql_host_theme_bridge__">(function(){` +
+        `function applyHost(d){` +
+        `if(!d||d.type!=="ql-theme-sync")return;` +
+        `document.documentElement.setAttribute("data-theme",d.theme);` +
+        `var st=document.getElementById("__ql_host_theme_style__");` +
+        `if(!st){st=document.createElement("style");st.id="__ql_host_theme_style__";(document.head||document.documentElement).appendChild(st);}` +
+        `st.textContent=d.cssText;` +
+        `if(typeof state==="object"&&state&&"theme" in state){state.theme=d.isLight?"arctic-frost":"precision-dark";}` +
+        `window.dispatchEvent(new CustomEvent("ql-theme-change",{detail:d}));` +
+        `try{if(typeof renderAll==="function")renderAll();}catch(e){}` +
+        `try{window.dispatchEvent(new Event("resize"));}catch(e){}` +
+        `}` +
+        `document.documentElement.setAttribute("data-theme",${JSON.stringify(payload.theme)});` +
+        `window.addEventListener("message",function(e){applyHost(e.data);});` +
+        `window.addEventListener("DOMContentLoaded",function(){` +
+        `if(typeof state==="object"&&state&&"theme" in state){state.theme=${payload.isLight ? '"arctic-frost"' : '"precision-dark"'};try{if(typeof renderAll==="function")renderAll();}catch(e){}}` +
+        `});` +
+        `})();<` + `/script>`;
+      let out = String(rawHtml == null ? "" : rawHtml);
+      out = out.replace(/<html([^>]*?)\sdata-theme="[^"]*"([^>]*)>/i, `<html$1 data-theme="${payload.theme}"$2>`);
+      if (/<\/head>/i.test(out)) {
+        out = out.replace(/<\/head>/i, `${styleTag}\n${bridgeScript}\n</head>`);
+      } else {
+        out = `${styleTag}\n${bridgeScript}\n${out}`;
+      }
+      return out;
+    }
+
+    function syncResultIframeTheme() {
+      const iframe = document.querySelector("#resultViewport iframe.result-iframe");
+      if (!iframe || !iframe.contentWindow) return;
+      try {
+        iframe.contentWindow.postMessage(buildHostThemePayload(), "*");
+      } catch {}
+    }
+
     function applyTheme(themeId) {
       const next = THEME_META_COLORS[themeId] ? themeId : "precision-dark";
       currentTheme = next;
@@ -1766,6 +1915,7 @@
       if (sel) sel.value = next;
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute("content", THEME_META_COLORS[next]);
+      syncResultIframeTheme();
     }
 
     function setViewMode(mode, persist = true) {
@@ -2099,7 +2249,8 @@
         const iframe = document.createElement("iframe");
         iframe.className = "result-iframe";
         iframe.setAttribute("sandbox", "allow-scripts");
-        iframe.srcdoc = await rec.blob.text();
+        iframe.addEventListener("load", syncResultIframeTheme);
+        iframe.srcdoc = injectThemeIntoReportHtml(await rec.blob.text());
         vp.appendChild(iframe);
         return;
       }
@@ -2107,7 +2258,8 @@
         const iframe = document.createElement("iframe");
         iframe.className = "result-iframe";
         iframe.setAttribute("sandbox", "allow-scripts");
-        iframe.srcdoc = embed.html;
+        iframe.addEventListener("load", syncResultIframeTheme);
+        iframe.srcdoc = injectThemeIntoReportHtml(embed.html);
         vp.appendChild(iframe);
         return;
       }
@@ -3621,10 +3773,14 @@
         }
       });
       document.getElementById("btnResultDownload").addEventListener("click", () => { const dl = getActiveDownloadable(); if (dl) downloadBlob(dl.blob, dl.filename); });
-      document.getElementById("btnResultOpenExt").addEventListener("click", () => {
+      document.getElementById("btnResultOpenExt").addEventListener("click", async () => {
         const dl = getActiveDownloadable(); if (!dl) return;
-        const u = URL.createObjectURL(dl.blob);
-        if (!window.open(u, "_blank")) downloadBlob(dl.blob, dl.filename);
+        let blobToOpen = dl.blob;
+        if (/\.html?$/i.test(dl.filename || "")) {
+          try { blobToOpen = new Blob([injectThemeIntoReportHtml(await dl.blob.text())], { type: "text/html; charset=utf-8" }); } catch {}
+        }
+        const u = URL.createObjectURL(blobToOpen);
+        if (!window.open(u, "_blank")) downloadBlob(blobToOpen, dl.filename);
         setTimeout(() => URL.revokeObjectURL(u), 60000);
       });
 
