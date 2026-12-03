@@ -608,24 +608,57 @@ class AntigravitySessionRunner:
         if not bool(llm_cfg.get("allow_shell", False)):
             disabled.append(BuiltinTools.RUN_COMMAND)
 
+        def _make_config(target_cid: str, sys_text: str, mode: Any) -> Any:
+            return LocalAgentConfig(
+                api_key=api_key or None,
+                model=model,
+                system_instructions=sys_text,
+                tools=self._build_native_tools(),
+                capabilities=CapabilitiesConfig(
+                    enable_subagents=False,
+                    disabled_tools=disabled,
+                ),
+                workspaces=[str(self.artifact_dir.resolve())],
+                save_dir=str(self.sessions_dir.resolve()),
+                conversation_id=target_cid,
+                session_continuation_mode=mode,
+                skills_paths=skills_paths or None,
+            )
+
+        async def _enter_with_timeout(target_cid: str, sys_text: str, mode: Any) -> Any:
+            agent_obj = Agent(_make_config(target_cid, sys_text, mode))
+            try:
+                await asyncio.wait_for(agent_obj.__aenter__(), timeout=25.0)
+                return agent_obj
+            except Exception:
+                try:
+                    await agent_obj.__aexit__(None, None, None)
+                except Exception:
+                    pass
+                raise
+
         report_step("starting", f"正在启动本机 Google Antigravity 引擎（{model}）...", 12)
-        acfg = LocalAgentConfig(
-            api_key=api_key or None,
-            model=model,
-            system_instructions=system_prompt,
-            tools=self._build_native_tools(),
-            capabilities=CapabilitiesConfig(
-                enable_subagents=False,
-                disabled_tools=disabled,
-            ),
-            workspaces=[str(self.artifact_dir.resolve())],
-            save_dir=str(self.sessions_dir.resolve()),
-            conversation_id=cid,
-            session_continuation_mode=SessionContinuationMode.CREATE_OR_RESUME,
-            skills_paths=skills_paths or None,
-        )
-        agent = Agent(acfg)
-        await agent.__aenter__()
+        try:
+            agent = await _enter_with_timeout(cid, system_prompt, SessionContinuationMode.CREATE_OR_RESUME)
+        except Exception:
+            # 历史会话 .db 可能因异常强杀/断电受损导致初始化超时，自动滚动 epoch 切换全新会话自愈
+            self._bump_epoch()
+            new_cid = self._conversation_id()
+            report_step("starting", "历史会话恢复异常，正在自动切换全新 Antigravity 会话自愈...", 16)
+            recovered_prompt = system_prompt
+            recent_hist = self.bridge.get_history_snapshot()[-12:]
+            if recent_hist:
+                brief = "\n".join(
+                    f"- {'用户' if h['role'] == 'user' else '助手'}: {h['content'][:220]}"
+                    for h in recent_hist
+                )
+                recovered_prompt = (
+                    f"{system_prompt}\n\n"
+                    f"【已从本地记录恢复的近期对话前情】\n{brief}"
+                )
+            agent = await _enter_with_timeout(new_cid, recovered_prompt, SessionContinuationMode.CREATE_ONLY)
+            cid = new_cid
+
         self._agent = agent
         self._active_cid = cid
         return agent

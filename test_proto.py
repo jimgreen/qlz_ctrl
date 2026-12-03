@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mcp_bridge import PRESET_MCP_MODULES, QinlingMCPBridge, _build_mcp_preset_prompt, compact_tool_result, extract_visual_html
+from mcp_bridge import AntigravitySessionRunner, PRESET_MCP_MODULES, QinlingMCPBridge, _build_mcp_preset_prompt, compact_tool_result, extract_visual_html
 from pc_agent import (
     ClientSessionManager,
     ReplayGuard,
@@ -673,6 +673,53 @@ class TestRemoteControlProto(unittest.TestCase):
                 self.assertTrue(lock3.acquire())
             finally:
                 lock3.release()
+
+    def test_antigravity_runner_auto_heals_corrupted_session(self) -> None:
+        import asyncio
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = QinlingMCPBridge(
+                llm_cfg={"enabled": True, "engine": "antigravity", "api_key": "fake", "model": "gemini-4-hydrogen"},
+                client_id="heal-user",
+                artifact_dir=Path(tmp) / "reports",
+                sessions_dir=Path(tmp) / "sessions",
+            )
+            bridge.append_history("新能源功率多少？", "总功率 96.48 kW。")
+            runner = AntigravitySessionRunner(
+                bridge=bridge,
+                client_id="heal-user",
+                artifact_dir=Path(tmp) / "reports",
+                sessions_dir=Path(tmp) / "sessions",
+            )
+            seen_cids: list[str] = []
+            seen_prompts: list[str] = []
+
+            class _FlakyAgent:
+                def __init__(self, cfg) -> None:
+                    self.cfg = cfg
+                    seen_cids.append(cfg.conversation_id)
+                    seen_prompts.append(str(cfg.system_instructions))
+
+                async def __aenter__(self):
+                    if len(seen_cids) == 1:
+                        raise RuntimeError("Failed to initialize conversation at ws://localhost:58925/")
+                    return self
+
+                async def __aexit__(self, *args):
+                    return None
+
+            steps_seen: list[str] = []
+            with patch("google.antigravity.Agent", _FlakyAgent):
+                agent = asyncio.run(
+                    runner._ensure_agent_async("BASE_PROMPT", lambda _s, m, _p: steps_seen.append(m))
+                )
+            self.assertIsNotNone(agent)
+            self.assertEqual(len(seen_cids), 2)
+            self.assertNotEqual(seen_cids[0], seen_cids[1])
+            self.assertIn("96.48 kW", seen_prompts[1])
+            self.assertTrue(any("自愈" in s for s in steps_seen))
+            self.assertEqual(runner._read_epoch(), 2)
 
 
 if __name__ == "__main__":
