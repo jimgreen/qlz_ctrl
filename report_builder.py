@@ -16,6 +16,7 @@ from contextlib import contextmanager
 import hashlib
 import html as html_lib
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -63,23 +64,278 @@ def _esc(val: Any) -> str:
     return html_lib.escape(str(val if val is not None else ""))
 
 
-def render_html(report: ReportContent) -> str:
-    """将 ReportContent 渲染为移动端高可读且打印友好的自包含 HTML 字符串。"""
-    metrics_html = ""
-    if report.metrics:
-        items = "".join(
-            f'<div class="metric"><span class="m-label">{_esc(k)}</span>'
-            f'<span class="m-val">{_esc(v)}</span></div>'
-            for k, v in report.metrics
+def _render_inline_md(escaped_line: str) -> str:
+    """将已转义的单行文本中的行内 Markdown 转为安全 HTML。"""
+    codes: List[str] = []
+
+    def _stash_code(m: re.Match[str]) -> str:
+        codes.append(f"<code>{m.group(1)}</code>")
+        return f"\x00C{len(codes) - 1}\x00"
+
+    s = re.sub(r"`([^`\n]+)`", _stash_code, escaped_line)
+    s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"__([^_]+)__", r"<strong>\1</strong>", s)
+    return re.sub(r"\x00C(\d+)\x00", lambda m: codes[int(m.group(1))], s)
+
+
+def _render_markdown_html(raw_text: str) -> str:
+    """零依赖安全 Markdown → HTML 渲染器（支持标题、列表、表格、引用告警、代码块、分隔线）。"""
+    src = (raw_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not src:
+        return ""
+
+    blocks: List[str] = []
+
+    def _stash_block(m: re.Match[str]) -> str:
+        body = m.group(2).rstrip("\n")
+        blocks.append(f'<pre class="code-box"><code>{_esc(body)}</code></pre>')
+        return f"\n\x00B{len(blocks) - 1}\x00\n"
+
+    src = re.sub(r"```([a-zA-Z0-9_-]*)\n([\s\S]*?)```", _stash_block, src)
+    lines = src.split("\n")
+    out: List[str] = []
+    i = 0
+
+    sep_re = re.compile(r"^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$")
+
+    def _split_row(line: str) -> List[str]:
+        core = line.strip().strip("|")
+        return [_render_inline_md(_esc(c.strip())) for c in core.split("|")]
+
+    while i < len(lines):
+        line = lines[i]
+        trimmed = line.strip()
+        if not trimmed:
+            i += 1
+            continue
+
+        bm = re.match(r"^\x00B(\d+)\x00$", trimmed)
+        if bm:
+            out.append(blocks[int(bm.group(1))])
+            i += 1
+            continue
+
+        if re.match(r"^([-*_]){3,}$", trimmed):
+            out.append("<hr />")
+            i += 1
+            continue
+
+        hm = re.match(r"^(#{1,4})\s+(.+)$", trimmed)
+        if hm:
+            lvl = min(4, len(hm.group(1)) + 1)
+            out.append(f"<h{lvl}>{_render_inline_md(_esc(hm.group(2)))}</h{lvl}>")
+            i += 1
+            continue
+
+        if trimmed.startswith(">"):
+            q_lines: List[str] = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                q_lines.append(_render_inline_md(_esc(re.sub(r"^>\s?", "", lines[i].strip()))))
+                i += 1
+            q_html = "<br/>".join(q_lines)
+            cls = "callout callout-warn" if any(k in q_html for k in ("告警", "异常", "滞后", "离线", "fault", "警告", "注意")) else "callout"
+            out.append(f'<div class="{cls}">{q_html}</div>')
+            continue
+
+        if "|" in trimmed and i + 1 < len(lines) and sep_re.match(lines[i + 1]):
+            headers = _split_row(lines[i])
+            i += 2
+            rows: List[List[str]] = []
+            while i < len(lines) and lines[i].strip() and "|" in lines[i]:
+                rows.append(_split_row(lines[i]))
+                i += 1
+            ths = "".join(f"<th>{h}</th>" for h in headers)
+            trs = "".join(
+                "<tr>" + "".join(f"<td>{r[idx] if idx < len(r) else ''}</td>" for idx in range(len(headers))) + "</tr>"
+                for r in rows
+            )
+            out.append(f'<div class="tbl-wrap"><table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table></div>')
+            continue
+
+        if re.match(r"^\s*[-*•]\s+", line):
+            items: List[str] = []
+            while i < len(lines) and re.match(r"^\s*[-*•]\s+", lines[i]):
+                item_txt = re.sub(r"^\s*[-*•]\s+", "", lines[i])
+                items.append(f"<li>{_render_inline_md(_esc(item_txt))}</li>")
+                i += 1
+            out.append(f"<ul>{''.join(items)}</ul>")
+            continue
+
+        if re.match(r"^\s*\d+[.)]\s+", line):
+            items = []
+            while i < len(lines) and re.match(r"^\s*\d+[.)]\s+", lines[i]):
+                item_txt = re.sub(r"^\s*\d+[.)]\s+", "", lines[i])
+                items.append(f"<li>{_render_inline_md(_esc(item_txt))}</li>")
+                i += 1
+            out.append(f"<ol>{''.join(items)}</ol>")
+            continue
+
+        p_lines: List[str] = []
+        while (
+            i < len(lines)
+            and lines[i].strip()
+            and not re.match(r"^\x00B\d+\x00$", lines[i].strip())
+            and not re.match(r"^(#{1,4})\s+", lines[i].strip())
+            and not re.match(r"^([-*_]){3,}$", lines[i].strip())
+            and not lines[i].strip().startswith(">")
+            and not re.match(r"^\s*[-*•]\s+", lines[i])
+            and not re.match(r"^\s*\d+[.)]\s+", lines[i])
+            and not ("|" in lines[i] and i + 1 < len(lines) and sep_re.match(lines[i + 1]))
+        ):
+            p_lines.append(_render_inline_md(_esc(lines[i])))
+            i += 1
+        out.append(f"<p>{'<br/>'.join(p_lines)}</p>")
+
+    return "\n".join(out)
+
+
+_METRIC_PAIR_RE = re.compile(
+    r"([A-Za-z0-9\u4e00-\u9fa5/_·\-]{2,18})(?:[（(][^）)\n]{1,24}[）)])?\s*[：:]\s*"
+    r"(-?\d+(?:\.\d+)?)\s*(万\s*kWh|kWh|MWh|kW|MW|W/m²|W/m2|m/s|°C|℃|%|hPa|MPa|Hz|V|A|台|条|天)"
+)
+
+
+def _clean_md_plain(text: str) -> str:
+    s = re.sub(r"`([^`]+)`", r"\1", text or "")
+    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+    s = re.sub(r"__([^_]+)__", r"\1", s)
+    return s
+
+
+def _extract_business_visuals(text: str) -> Tuple[List[Tuple[str, str]], List[Tuple[str, List[Tuple[str, float]]]]]:
+    """
+    自动从业务分析文本中提取核心带单位指标，生成顶部 KPI 条与同量纲可视化图表分组。
+    返回 (kpi_metrics, chart_groups)，其中 chart_groups = [(unit, [(label, value), ...]), ...]。
+    """
+    plain = _clean_md_plain(text)
+    seen_labels: set[str] = set()
+    extracted: List[Tuple[str, float, str]] = []
+
+    for raw_line in plain.splitlines():
+        line = re.sub(r"^\s*[-*•>#\d.)]+\s*", "", raw_line).strip()
+        if not line or line.startswith("|"):
+            continue
+        # 按中英文分隔符拆分同一行里的多个指标（如 "光伏：50.28 kW｜风电：46.20 kW"）
+        segments = re.split(r"[｜|；;，,（(]", line)
+        for seg in segments:
+            for m in _METRIC_PAIR_RE.finditer(seg):
+                label = m.group(1).strip(" -*•:：")
+                if not label or len(label) > 16 or label in seen_labels:
+                    continue
+                if any(bad in label for bad in ("数据时间", "预测批次", "时间窗", "健康度", "有效", "告警", "离线")):
+                    continue
+                try:
+                    val = float(m.group(2))
+                except ValueError:
+                    continue
+                unit = m.group(3).replace(" ", "").replace("℃", "°C").replace("W/m2", "W/m²")
+                seen_labels.add(label)
+                extracted.append((label, val, unit))
+
+    kpis: List[Tuple[str, str]] = []
+    for label, val, unit in extracted[:8]:
+        val_str = f"{val:g}" if abs(val - round(val)) < 1e-6 else f"{val:.2f}".rstrip("0").rstrip(".")
+        kpis.append((label, f"{val_str} {unit}"))
+
+    by_unit: Dict[str, List[Tuple[str, float]]] = {}
+    for label, val, unit in extracted:
+        if unit in {"台", "条", "天"}:
+            continue
+        by_unit.setdefault(unit, []).append((label, val))
+
+    chart_groups: List[Tuple[str, List[Tuple[str, float]]]] = []
+    # 优先展示功率、电量、占比、气象等至少有 2 个对比项的图表分组
+    for unit, items in by_unit.items():
+        if len(items) >= 2:
+            chart_groups.append((unit, items[:10]))
+
+    return kpis, chart_groups[:3]
+
+
+def _render_svg_bar_chart(unit: str, items: List[Tuple[str, float]]) -> str:
+    """生成高颜值、零外链、打印友好的内联 SVG 横向对比柱状图。"""
+    palette = ["#38BDF8", "#34D399", "#FBBF24", "#818CF8", "#FB7185", "#2DD4BF", "#60A5FA", "#A78BFA"]
+    max_abs = max((abs(v) for _, v in items), default=1.0) or 1.0
+    row_h = 32
+    top_pad = 10
+    bottom_pad = 8
+    label_w = 132
+    val_w = 96
+    bar_max_w = 300
+    svg_w = label_w + bar_max_w + val_w + 16
+    svg_h = top_pad + len(items) * row_h + bottom_pad
+
+    rows_svg: List[str] = []
+    for idx, (label, val) in enumerate(items):
+        y = top_pad + idx * row_h
+        bar_w = max(4.0, (abs(val) / max_abs) * bar_max_w)
+        color = palette[idx % len(palette)]
+        val_str = f"{val:g}" if abs(val - round(val)) < 1e-6 else f"{val:.2f}".rstrip("0").rstrip(".")
+        short_label = label if len(label) <= 11 else (label[:10] + "…")
+        rows_svg.append(
+            f'<g transform="translate(0,{y})">'
+            f'<text x="{label_w - 10}" y="19" text-anchor="end" class="svg-lbl">{_esc(short_label)}</text>'
+            f'<rect x="{label_w}" y="6" width="{bar_max_w}" height="16" rx="4" class="svg-track" />'
+            f'<rect x="{label_w}" y="6" width="{bar_w:.1f}" height="16" rx="4" fill="{color}" />'
+            f'<text x="{label_w + bar_max_w + 10}" y="19" text-anchor="start" class="svg-val">{_esc(val_str)} {_esc(unit)}</text>'
+            f"</g>"
         )
-        metrics_html = f'<div class="metric-strip">{items}</div>'
+
+    unit_title_map = {
+        "kW": "功率对比",
+        "MW": "功率对比",
+        "kWh": "电量对比",
+        "万kWh": "累计电量对比",
+        "%": "比例指标",
+        "°C": "温度指标",
+        "m/s": "风速指标",
+        "W/m²": "太阳辐照度",
+    }
+    chart_title = f"{unit_title_map.get(unit, '数值对比')} ({unit})"
+    return (
+        f'<div class="chart-card">'
+        f'<div class="chart-title">{_esc(chart_title)}</div>'
+        f'<svg viewBox="0 0 {svg_w} {svg_h}" class="bar-svg" role="img" aria-label="{_esc(chart_title)}">'
+        f'{"".join(rows_svg)}'
+        f"</svg></div>"
+    )
+
+
+def render_html(report: ReportContent) -> str:
+    """将 ReportContent 渲染为铺满视口、图文并茂、无过程噪音的现代可视化结果文档。"""
+    # 收集全部正文用于自动提炼业务指标与 SVG 可视化图表
+    body_corpus_parts: List[str] = []
+    for sec in report.sections:
+        body_corpus_parts.extend(p for p in sec.paragraphs if p.strip())
+    if not body_corpus_parts and report.summary.strip():
+        body_corpus_parts.append(report.summary.strip())
+    corpus = "\n\n".join(body_corpus_parts)
+
+    auto_kpis, chart_groups = _extract_business_visuals(corpus)
+    final_metrics = list(report.metrics) if report.metrics else auto_kpis
+
+    metrics_html = ""
+    if final_metrics:
+        items = "".join(
+            f'<div class="kpi-item"><span class="kpi-label">{_esc(k)}</span>'
+            f'<span class="kpi-val">{_esc(v)}</span></div>'
+            for k, v in final_metrics
+        )
+        metrics_html = f'<div class="kpi-strip">{items}</div>'
+
+    charts_html = ""
+    if chart_groups:
+        cards = "".join(_render_svg_bar_chart(unit, grp) for unit, grp in chart_groups)
+        charts_html = f'<aside class="charts-col">{cards}</aside>'
 
     sections_parts: List[str] = []
     for sec in report.sections:
-        part = [f'<section class="sec"><h2>{_esc(sec.heading)}</h2>']
+        part: List[str] = ['<section class="doc-card">']
+        if sec.heading and sec.heading.strip() not in {"分析结论", "结论"}:
+            part.append(f'<h2 class="card-title">{_esc(sec.heading)}</h2>')
         for p in sec.paragraphs:
             if p.strip():
-                part.append(f"<p>{_esc(p).replace(chr(10), '<br/>')}</p>")
+                part.append(f'<div class="md-body">{_render_markdown_html(p)}</div>')
         if sec.table_headers:
             ths = "".join(f"<th>{_esc(h)}</th>" for h in sec.table_headers)
             rows_html = []
@@ -91,149 +347,256 @@ def render_html(report: ReportContent) -> str:
                 f'<div class="tbl-wrap"><table><thead><tr>{ths}</tr></thead><tbody>{body_html}</tbody></table></div>'
             )
         if sec.code_block.strip():
-            part.append(f'<pre class="code-box">{_esc(sec.code_block)}</pre>')
+            part.append(f'<pre class="code-box"><code>{_esc(sec.code_block)}</code></pre>')
         part.append("</section>")
         sections_parts.append("\n".join(part))
 
-    steps_html = ""
-    if report.steps:
-        lis = "".join(f"<li>{_esc(s)}</li>" for s in report.steps)
-        steps_html = f'<section class="sec"><h2>执行过程日志</h2><ol class="steps">{lis}</ol></section>'
+    if not sections_parts and report.summary.strip():
+        sections_parts.append(f'<section class="doc-card"><div class="md-body">{_render_markdown_html(report.summary)}</div></section>')
 
-    summary_html = _esc(report.summary).replace("\n", "<br/>")
+    layout_cls = "doc-grid has-charts" if charts_html else "doc-grid"
+    subtitle_part = f" · {_esc(report.subtitle)}" if report.subtitle else ""
+
     return f"""<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="precision-dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{_esc(report.title)}</title>
   <style>
+    :root {{
+      color-scheme: dark;
+      --bg-canvas: #0B0F19;
+      --bg-surface: #111827;
+      --bg-subtle: #1E293B;
+      --table-stripe: #141D2E;
+      --text-primary: #F8FAFC;
+      --text-secondary: #94A3B8;
+      --accent: #38BDF8;
+      --accent-soft: rgba(56, 189, 248, 0.12);
+      --warn: #FBBF24;
+      --warn-soft: rgba(251, 191, 36, 0.12);
+      --border: 1px solid rgba(255, 255, 255, 0.09);
+      --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", "Segoe UI", Arial, sans-serif;
+      --font-mono: "JetBrains Mono", "Fira Code", Consolas, ui-monospace, monospace;
+    }}
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-    body {{
-      font-family: "Inter", "PingFang SC", "Microsoft YaHei", "Segoe UI", Arial, sans-serif;
-      font-size: 14px;
-      line-height: 1.6;
-      color: #0F172A;
-      background: #F8FAFC;
-      padding: 16px;
+    html, body {{
+      width: 100%;
+      min-height: 100%;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
     }}
-    .page {{
-      max-width: 920px;
-      margin: 0 auto;
-      background: #FFFFFF;
-      border: 1px solid #E2E8F0;
-      border-radius: 10px;
-      padding: 20px 22px;
-      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
-    }}
-    header {{
-      border-bottom: 1px solid #E2E8F0;
-      padding-bottom: 12px;
-      margin-bottom: 14px;
-    }}
-    h1 {{
-      font-size: 20px;
-      font-weight: 700;
-      color: #0F172A;
-      margin-bottom: 4px;
-    }}
-    .meta {{
-      font-size: 12px;
-      color: #64748B;
-      font-family: "JetBrains Mono", Consolas, monospace;
-    }}
-    .summary-box {{
-      background: #F1F5F9;
-      border-left: 3px solid #2563EB;
-      padding: 10px 12px;
-      border-radius: 4px;
-      margin-bottom: 14px;
-      white-space: normal;
-      word-break: break-word;
-    }}
-    .metric-strip {{
+    * {{ scrollbar-width: thin; scrollbar-color: #334155 var(--bg-surface); }}
+    ::-webkit-scrollbar {{ width: 6px; height: 6px; }}
+    ::-webkit-scrollbar-thumb {{ background: #334155; border-radius: 3px; }}
+
+    .doc-shell {{
+      width: 100%;
+      padding: 12px 16px 20px;
       display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }}
+    .doc-header {{
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
       flex-wrap: wrap;
       gap: 8px;
-      margin-bottom: 16px;
+      padding-bottom: 8px;
+      border-bottom: var(--border);
     }}
-    .metric {{
-      background: #F8FAFC;
-      border: 1px solid #E2E8F0;
-      border-radius: 6px;
-      padding: 6px 10px;
-      display: inline-flex;
+    .doc-header h1 {{
+      font-size: 17px;
+      font-weight: 700;
+      color: #FFFFFF;
+      letter-spacing: 0.01em;
+    }}
+    .doc-meta {{
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }}
+
+    /* 顶部紧凑单行业务 KPI 条 */
+    .kpi-strip {{
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
+      background: var(--bg-surface);
+      border: var(--border);
+      border-radius: 8px;
+      padding: 4px 6px;
+      gap: 2px;
     }}
-    .m-label {{ font-size: 12px; color: #64748B; }}
-    .m-val {{ font-size: 13px; font-weight: 700; font-family: "JetBrains Mono", Consolas, monospace; color: #0F172A; }}
-    .sec {{ margin-bottom: 16px; }}
-    h2 {{
-      font-size: 15px;
+    .kpi-item {{
+      display: inline-flex;
+      align-items: baseline;
+      gap: 7px;
+      padding: 4px 12px;
+      border-right: var(--border);
+    }}
+    .kpi-item:last-child {{ border-right: none; }}
+    .kpi-label {{ font-size: 12px; color: var(--text-secondary); white-space: nowrap; }}
+    .kpi-val {{
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }}
+
+    /* 主网格：有图时桌面端自适应双栏铺满，无图时全宽铺满 */
+    .doc-grid {{
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }}
+    .doc-grid.has-charts {{
+      grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+    }}
+    .main-col, .charts-col {{
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }}
+
+    .doc-card, .chart-card {{
+      background: var(--bg-surface);
+      border: var(--border);
+      border-radius: 9px;
+      padding: 12px 15px;
+      min-width: 0;
+    }}
+    .card-title, .chart-title {{
+      font-size: 13.5px;
       font-weight: 600;
-      color: #1E293B;
-      margin-bottom: 8px;
-      padding-bottom: 4px;
-      border-bottom: 1px solid #F1F5F9;
+      color: #E2E8F0;
+      margin-bottom: 9px;
+      padding-bottom: 5px;
+      border-bottom: var(--border);
     }}
-    p {{ margin-bottom: 8px; color: #1E293B; word-break: break-word; }}
-    .tbl-wrap {{ overflow-x: auto; margin-bottom: 8px; }}
-    table {{
-      width: 100%;
-      border-collapse: collapse;
+
+    /* 内联 SVG 可视化图表 */
+    .bar-svg {{ width: 100%; height: auto; display: block; }}
+    .svg-lbl {{ fill: #CBD5E1; font-size: 12px; font-family: var(--font-sans); }}
+    .svg-track {{ fill: #1E293B; }}
+    .svg-val {{ fill: #F8FAFC; font-size: 12px; font-weight: 600; font-family: var(--font-mono); }}
+
+    /* Markdown 富文本排版 */
+    .md-body {{ display: flex; flex-direction: column; gap: 8px; }}
+    .md-body h2 {{ font-size: 14.5px; font-weight: 600; color: var(--accent); margin-top: 4px; }}
+    .md-body h3, .md-body h4 {{ font-size: 13.5px; font-weight: 600; color: #FFFFFF; margin-top: 4px; }}
+    .md-body p {{ color: #E2E8F0; word-break: break-word; }}
+    .md-body strong {{ color: #FFFFFF; font-weight: 600; }}
+    .md-body hr {{ border: 0; border-top: var(--border); margin: 4px 0; }}
+    .md-body ul, .md-body ol {{ padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }}
+    .md-body li {{ color: #E2E8F0; }}
+    .md-body li::marker {{ color: var(--accent); }}
+    .md-body code {{
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: #0B1220;
+      border: var(--border);
+      color: #7DD3FC;
+      font-variant-numeric: tabular-nums;
+    }}
+    .callout {{
+      padding: 8px 11px;
+      border-left: 3px solid var(--accent);
+      background: var(--accent-soft);
+      border-radius: 0 6px 6px 0;
+      color: #E2E8F0;
       font-size: 12.5px;
     }}
+    .callout-warn {{
+      border-left-color: var(--warn);
+      background: var(--warn-soft);
+      color: #FEF3C7;
+    }}
+
+    .tbl-wrap {{ overflow-x: auto; border: var(--border); border-radius: 6px; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
     th, td {{
-      border: 1px solid #E2E8F0;
-      padding: 6px 8px;
+      border-bottom: var(--border);
+      padding: 6px 9px;
       text-align: left;
       vertical-align: middle;
       word-break: break-word;
     }}
     th {{
-      background: #F1F5F9;
-      color: #334155;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
       font-weight: 600;
       white-space: nowrap;
     }}
-    tr:nth-child(even) td {{ background: #FAFBFD; }}
-    td.empty {{ text-align: center; color: #94A3B8; }}
+    tbody tr:nth-child(even) td {{ background: var(--table-stripe); }}
+    tbody tr:last-child td {{ border-bottom: none; }}
+    td.empty {{ text-align: center; color: var(--text-secondary); }}
+
     .code-box {{
-      background: #0F172A;
+      background: #090D16;
       color: #E2E8F0;
+      border: var(--border);
       padding: 10px 12px;
       border-radius: 6px;
-      font-family: "JetBrains Mono", Consolas, monospace;
+      font-family: var(--font-mono);
       font-size: 12px;
       overflow-x: auto;
       white-space: pre-wrap;
-      word-break: break-all;
+      word-break: break-word;
     }}
-    .steps {{
-      padding-left: 20px;
-      font-size: 12.5px;
-      color: #475569;
-      font-family: "JetBrains Mono", Consolas, monospace;
+
+    @media (max-width: 900px) {{
+      .doc-grid.has-charts {{ grid-template-columns: minmax(0, 1fr); }}
+      .doc-shell {{ padding: 10px 10px 16px; }}
+      .kpi-item {{ padding: 4px 8px; }}
     }}
-    .steps li {{ margin-bottom: 3px; }}
+
     @media print {{
-      body {{ background: #FFFFFF; padding: 0; }}
-      .page {{ border: none; box-shadow: none; padding: 0; max-width: none; }}
-      .code-box {{ background: #F1F5F9; color: #0F172A; border: 1px solid #CBD5E1; }}
+      :root {{
+        color-scheme: light;
+        --bg-canvas: #FFFFFF;
+        --bg-surface: #FFFFFF;
+        --bg-subtle: #F1F5F9;
+        --table-stripe: #F8FAFC;
+        --text-primary: #0F172A;
+        --text-secondary: #475569;
+        --accent: #0284C7;
+        --border: 1px solid #CBD5E1;
+      }}
+      body, .doc-shell {{ background: #FFFFFF; color: #0F172A; padding: 0; }}
+      .doc-header h1, .card-title, .chart-title, .md-body p, .md-body li, .md-body strong, .md-body h3 {{ color: #0F172A; }}
+      .md-body code {{ background: #F1F5F9; color: #0369A1; }}
+      .callout-warn {{ background: #FFFBEB; color: #92400E; }}
+      .svg-lbl, .svg-val {{ fill: #0F172A; }}
+      .svg-track {{ fill: #E2E8F0; }}
+      .doc-grid.has-charts {{ grid-template-columns: minmax(0, 1fr); }}
     }}
   </style>
 </head>
 <body>
-  <div class="page">
-    <header>
+  <div class="doc-shell">
+    <header class="doc-header">
       <h1>{_esc(report.title)}</h1>
-      <div class="meta">{_esc(report.created_at)}{(' · ' + _esc(report.subtitle)) if report.subtitle else ''}</div>
+      <div class="doc-meta">{_esc(report.created_at)}{subtitle_part}</div>
     </header>
-    <div class="summary-box">{summary_html}</div>
     {metrics_html}
-    {''.join(sections_parts)}
-    {steps_html}
+    <div class="{layout_cls}">
+      <div class="main-col">{''.join(sections_parts)}</div>
+      {charts_html}
+    </div>
   </div>
 </body>
 </html>
@@ -304,27 +667,36 @@ def _export_docx(report: ReportContent, docx_path: Path) -> Path:
     meta_line = report.created_at + (f"  |  {report.subtitle}" if report.subtitle else "")
     doc.add_paragraph(meta_line)
 
-    if report.summary:
-        p = doc.add_paragraph()
-        run = p.add_run(report.summary)
-        run.bold = False
+    corpus = "\n\n".join(p for sec in report.sections for p in sec.paragraphs if p.strip()) or report.summary
+    auto_kpis, _ = _extract_business_visuals(corpus)
+    final_metrics = list(report.metrics) if report.metrics else auto_kpis
 
-    if report.metrics:
+    if final_metrics:
         tbl = doc.add_table(rows=1, cols=2)
         tbl.style = "Table Grid"
         hdr = tbl.rows[0].cells
-        hdr[0].text = "指标项"
+        hdr[0].text = "关键指标"
         hdr[1].text = "数值"
-        for k, v in report.metrics:
+        for k, v in final_metrics:
             row = tbl.add_row().cells
             row[0].text = str(k)
             row[1].text = str(v)
 
     for sec in report.sections:
-        doc.add_heading(sec.heading, level=2)
+        if sec.heading and sec.heading.strip() not in {"分析结论", "结论"}:
+            doc.add_heading(sec.heading, level=2)
         for text in sec.paragraphs:
-            if text.strip():
-                doc.add_paragraph(text)
+            for line in (text or "").splitlines():
+                t = line.strip()
+                if not t or re.match(r"^([-*_]){3,}$", t):
+                    continue
+                hm = re.match(r"^(#{1,4})\s+(.+)$", t)
+                if hm:
+                    doc.add_heading(_clean_md_plain(hm.group(2)), level=min(3, len(hm.group(1))))
+                elif re.match(r"^[-*•]\s+", t):
+                    doc.add_paragraph(_clean_md_plain(re.sub(r"^[-*•]\s+", "", t)), style="List Bullet")
+                else:
+                    doc.add_paragraph(_clean_md_plain(re.sub(r"^>\s?", "", t)))
         if sec.table_headers:
             tbl = doc.add_table(rows=1, cols=len(sec.table_headers))
             tbl.style = "Table Grid"
@@ -342,11 +714,6 @@ def _export_docx(report: ReportContent, docx_path: Path) -> Path:
             run = code_p.add_run(sec.code_block[:12000])
             run.font.name = "Consolas"
             run.font.size = Pt(9)
-
-    if report.steps:
-        doc.add_heading("执行过程日志", level=2)
-        for step in report.steps:
-            doc.add_paragraph(step, style="List Bullet")
 
     doc.save(str(docx_path))
     return docx_path

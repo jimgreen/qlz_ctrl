@@ -1696,29 +1696,15 @@ class QinlingMCPBridge:
             clean_reply = "已由本机 Google Antigravity 生成交互式可视化网页，可在右侧结果区直接查看或下载。"
         final_answer = clean_reply or raw_reply or "任务已执行完成。"
 
-        report_step("rendering", "Antigravity 执行完成，正在封装交付结果...", 90)
-        sections = [ReportSection(heading="分析结论", paragraphs=[final_answer])]
-        if tool_trace_rows:
-            sections.append(
-                ReportSection(
-                    heading="Antigravity 工具调用轨迹",
-                    table_headers=["序号", "工具名", "状态", "入参摘要"],
-                    table_rows=tool_trace_rows,
-                )
-            )
-
+        report_step("rendering", "正在生成可视化结果文档...", 90)
+        clean_title = re.sub(r"[？?！!。.\s]+$", "", (user_text or "").strip())[:32] or "运行分析结果"
         rep = ReportContent(
-            title=f"Antigravity 智能报告：{user_text[:28]}",
-            subtitle=f"{socket.gethostname()} · Antigravity ({model})",
-            summary=final_answer[:360] + ("..." if len(final_answer) > 360 else ""),
-            metrics=[
-                ("引擎", "Google Antigravity"),
-                ("模型", model),
-                ("工具调用", str(len(tool_trace_rows))),
-                ("主机", socket.gethostname()),
-            ],
-            sections=sections,
-            steps=steps,
+            title=clean_title,
+            subtitle="",
+            summary="",
+            metrics=[],
+            sections=[ReportSection(heading="分析结论", paragraphs=[final_answer])],
+            steps=[],
             raw_html=visual_html,
         )
         return final_answer, rep, steps
@@ -1898,28 +1884,15 @@ class QinlingMCPBridge:
         if visual_html:
             final_answer = clean_reply
 
-        report_step("rendering", "AI 分析完成，正在生成报告...", 90)
-        sections = [ReportSection(heading="分析结论", paragraphs=[final_answer])]
-        if tool_trace_rows:
-            sections.append(
-                ReportSection(
-                    heading="本机 MCP 调用轨迹",
-                    table_headers=["轮次", "工具名", "结果", "入参摘要"],
-                    table_rows=tool_trace_rows,
-                )
-            )
-
+        report_step("rendering", "正在生成可视化结果文档...", 90)
+        clean_title = re.sub(r"[？?！!。.\s]+$", "", (user_text or "").strip())[:32] or "运行分析结果"
         rep = ReportContent(
-            title=f"智能运维报告：{user_text[:28]}",
-            subtitle=f"{socket.gethostname()} · {model}",
-            summary=final_answer[:360] + ("..." if len(final_answer) > 360 else ""),
-            metrics=[
-                ("模型", model),
-                ("MCP 调用次数", str(len(tool_trace_rows))),
-                ("主机", socket.gethostname()),
-            ],
-            sections=sections,
-            steps=steps,
+            title=clean_title,
+            subtitle="",
+            summary="",
+            metrics=[],
+            sections=[ReportSection(heading="分析结论", paragraphs=[final_answer])],
+            steps=[],
             raw_html=visual_html,
         )
         return final_answer, rep, steps

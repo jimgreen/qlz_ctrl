@@ -412,7 +412,9 @@ class TestRemoteControlProto(unittest.TestCase):
         self.assertIn("46.20 kW", reply)
         self.assertNotIn("已达到最大工具调用轮数", reply)
         self.assertTrue(any("scada.scada_get_overview" in s for s in steps))
-        self.assertTrue(report.sections and len(report.sections[1].table_rows) == 4)
+        # 结果文档仅呈现纯净业务结论，不包含内部工具轨迹与执行过程日志
+        self.assertEqual(len(report.sections), 1)
+        self.assertEqual(report.steps, [])
 
     def test_preset_mcp_modules_cover_all_registered_services(self) -> None:
         bridge = QinlingMCPBridge(mcp_dir="d:/qinling/mcp", allow_control=False, llm_cfg={"enabled": False})
@@ -720,6 +722,37 @@ class TestRemoteControlProto(unittest.TestCase):
             self.assertIn("96.48 kW", seen_prompts[1])
             self.assertTrue(any("自愈" in s for s in steps_seen))
             self.assertEqual(runner._read_epoch(), 2)
+
+    def test_visual_report_renders_markdown_svg_without_process_noise(self) -> None:
+        from report_builder import render_html
+
+        md_answer = (
+            "### 当前负荷功率\n"
+            "- **常规负荷功率**：**298.98 kW**\n"
+            "- **制氢负荷功率**：**50.01 kW**\n"
+            "- **全站总负荷功率**：**348.99 kW**\n\n"
+            "### 同期供电结构\n"
+            "- 光伏：**50.28 kW**｜风电：**46.20 kW**｜柴发：**93.53 kW**｜储能：**164.43 kW**\n\n"
+            "> 异常提示：当前数据质量为 `fault`，请关注 RTU 通信状态。"
+        )
+        rep = ReportContent(
+            title="当前负荷功率",
+            summary="",
+            sections=[ReportSection(heading="分析结论", paragraphs=[md_answer])],
+            steps=["[05%] 收到指令", "[25%] 思考中"],
+        )
+        html_out = render_html(rep)
+        # 1) 不包含过程日志、不重复印摘要、不裸露 Markdown 标记
+        self.assertNotIn("执行过程日志", html_out)
+        self.assertNotIn("Antigravity 智能报告", html_out)
+        self.assertNotIn("### 当前负荷功率", html_out)
+        self.assertNotIn("**298.98 kW**", html_out)
+        # 2) 包含语义化 HTML、自动业务 KPI 与内联 SVG 可视化柱状图
+        self.assertIn("<strong>298.98 kW</strong>", html_out)
+        self.assertIn('class="kpi-strip"', html_out)
+        self.assertIn("<svg viewBox=", html_out)
+        self.assertIn("功率对比 (kW)", html_out)
+        self.assertIn("callout-warn", html_out)
 
 
 if __name__ == "__main__":
