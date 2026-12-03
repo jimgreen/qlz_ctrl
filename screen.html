@@ -833,7 +833,7 @@
     <div class="status-strip">
       <div class="metric-item"><span class="dot dot-muted" id="dotBroker"></span><span class="metric-label">Broker</span><span class="metric-val" id="valBroker">—</span></div>
       <div class="metric-item"><span class="dot dot-muted" id="dotPc"></span><span class="metric-label">PC</span><span class="metric-val" id="valPc">—</span></div>
-      <div class="metric-item"><span class="metric-label" data-i18n="metric.target">绑定机</span><span class="metric-val" id="valTarget">—</span></div>
+      <div class="metric-item" id="metricTargetItem" style="cursor:pointer;" data-i18n-title="tip.editTarget" title="点击修改绑定 Client ID"><span class="metric-label" data-i18n="metric.target">绑定机</span><span class="metric-val" id="valTarget">—</span></div>
       <div class="metric-item"><span class="metric-label" data-i18n="metric.screen">屏位</span><span class="metric-val" id="valScreen">—</span></div>
       <div class="metric-item"><span class="metric-label">Device</span><span class="metric-val" id="valDevice">—</span></div>
       <div class="metric-item" id="metricLiveWrap" style="display:none;"><span class="spinner"></span><span class="metric-val" id="valLive">—</span></div>
@@ -1001,7 +1001,13 @@
       <div class="modal-body">
         <div class="qr-box">
           <div class="qr-canvas-wrap" id="qrCanvasWrap"></div>
-          <span class="qr-cid-pill" id="qrCidPill">client_id: —</span>
+        </div>
+        <div class="field">
+          <label for="qrTargetClientId" data-i18n="label.targetClient">绑定手机 Client ID</label>
+          <div class="row-gap">
+            <input id="qrTargetClientId" class="ctrl-input mono" style="flex:1;" type="text" list="knownClientsList" placeholder="mob-xxxxxxxx" />
+            <button id="btnApplyQrClient" class="btn btn-primary" type="button" data-i18n="btn.applyClient">应用</button>
+          </div>
         </div>
         <div class="field">
           <label for="qrBaseUrl" data-i18n="label.qrBaseUrl">大屏访问基址 (HTTPS)</label>
@@ -1075,7 +1081,7 @@
         <div class="grid-2">
           <div class="field">
             <label for="cfgTarget" data-i18n="label.targetClient">绑定手机 Client ID</label>
-            <input id="cfgTarget" class="ctrl-input mono" type="text" placeholder="mob-xxxxxxxx" />
+            <input id="cfgTarget" class="ctrl-input mono" type="text" list="knownClientsList" placeholder="mob-xxxxxxxx" />
           </div>
           <div class="field">
             <label for="cfgLabel" data-i18n="label.screenName">屏幕名称</label>
@@ -1107,6 +1113,8 @@
       </div>
     </div>
   </div>
+
+  <datalist id="knownClientsList"></datalist>
 
   <!-- 二次确认弹窗 -->
   <div class="modal-mask" id="confirmModal" role="dialog" aria-modal="true">
@@ -1141,9 +1149,10 @@
         "confirm.clearLocal": "清空本屏本地全部历史与报告缓存？（不影响手机、其他屏及电脑后台）",
         "confirm.resetBind": "清除本屏绑定配置？",
         "btn.followLive": "自动跟随最新结果", "btn.shareQr": "扫码打开 / 下载大屏", "btn.switchView": "切换日志/结果", "btn.fullscreen": "全屏", "btn.exitFullscreen": "退出全屏",
-        "btn.downloadScreen": "下载离线 screen.html", "modal.qrTitle": "扫码打开大屏（自动全屏）",
+        "btn.downloadScreen": "下载离线 screen.html", "btn.applyClient": "应用", "modal.qrTitle": "扫码打开大屏（自动全屏）",
         "label.qrBaseUrl": "大屏访问基址 (HTTPS)", "label.qrFullUrl": "扫码直达链接",
         "err.qrLib": "二维码库未加载", "tip.tapFullscreen": "已进入满屏，轻触任意处切换系统全屏", "tip.syncedCount": "已同步 {n} 条历史",
+        "tip.editTarget": "点击修改绑定 Client ID", "tip.switchedClient": "已切换绑定: {cid}",
         "btn.resultFullscreen": "结果全屏", "btn.connect": "连接", "btn.disconnect": "断开", "btn.bindCfg": "绑定配置",
         "btn.view": "查看", "btn.viewSource": "原文", "btn.viewRender": "网页", "btn.open": "新窗口",
         "btn.download": "下载", "btn.fetch": "拉取", "btn.copy": "复制", "btn.copied": "已复制",
@@ -1183,9 +1192,10 @@
         "confirm.clearLocal": "Clear all local history on this screen? (Phone, other screens & PC unaffected)",
         "confirm.resetBind": "Clear binding config on this screen?",
         "btn.followLive": "Auto-follow latest", "btn.shareQr": "QR Code / Download Screen", "btn.switchView": "Switch Logs/Result", "btn.fullscreen": "Fullscreen", "btn.exitFullscreen": "Exit Fullscreen",
-        "btn.downloadScreen": "Download Offline screen.html", "modal.qrTitle": "Scan to Open Screen (Fullscreen)",
+        "btn.downloadScreen": "Download Offline screen.html", "btn.applyClient": "Apply", "modal.qrTitle": "Scan to Open Screen (Fullscreen)",
         "label.qrBaseUrl": "Screen Base URL (HTTPS)", "label.qrFullUrl": "Direct Scan URL",
         "err.qrLib": "QR library not loaded", "tip.tapFullscreen": "Fullscreen active; tap anywhere for native fullscreen", "tip.syncedCount": "Synced {n} items",
+        "tip.editTarget": "Click to change bound Client ID", "tip.switchedClient": "Switched to: {cid}",
         "btn.resultFullscreen": "Fullscreen Result", "btn.connect": "Connect", "btn.disconnect": "Disconnect", "btn.bindCfg": "Binding Config",
         "btn.view": "View", "btn.viewSource": "Source", "btn.viewRender": "Render", "btn.open": "New Tab",
         "btn.download": "Download", "btn.fetch": "Fetch", "btn.copy": "Copy", "btn.copied": "Copied",
@@ -1225,9 +1235,10 @@
         "confirm.clearLocal": "Очистить локальную историю этого экрана? (Телефон и ПК не затронуты)",
         "confirm.resetBind": "Сбросить привязку экрана?",
         "btn.followLive": "Следовать за новым", "btn.shareQr": "QR-код / Скачать экран", "btn.switchView": "Журнал / Отчёт", "btn.fullscreen": "Полный экран", "btn.exitFullscreen": "Выйти",
-        "btn.downloadScreen": "Скачать оффлайн screen.html", "modal.qrTitle": "QR-код экрана (Полный экран)",
+        "btn.downloadScreen": "Скачать оффлайн screen.html", "btn.applyClient": "Применить", "modal.qrTitle": "QR-код экрана (Полный экран)",
         "label.qrBaseUrl": "Базовый URL (HTTPS)", "label.qrFullUrl": "Прямая ссылка QR",
         "err.qrLib": "Библиотека QR не загружена", "tip.tapFullscreen": "Полноэкранный режим активен", "tip.syncedCount": "Синхр.: {n}",
+        "tip.editTarget": "Нажмите для смены Client ID", "tip.switchedClient": "Привязка: {cid}",
         "btn.resultFullscreen": "Отчёт на весь экран", "btn.connect": "Подкл.", "btn.disconnect": "Откл.", "btn.bindCfg": "Привязка",
         "btn.view": "Открыть", "btn.viewSource": "Текст", "btn.viewRender": "Страница", "btn.open": "Вкладка",
         "btn.download": "Скачать", "btn.fetch": "Загрузить", "btn.copy": "Копия", "btn.copied": "Готово",
@@ -1384,6 +1395,44 @@
 
     const DEFAULT_PUBLIC_SCREEN_URL = "https://jimgreen.github.io/qlz_ctrl/screen.html";
     const STORAGE_KEY_PUBLIC_BASE = "rc_screen_public_base_v1";
+    const STORAGE_KEY_SECRETS_MAP = "rc_screen_secrets_map_v1";
+
+    function loadKnownSecretsMap() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_SECRETS_MAP) || "{}");
+        return (raw && typeof raw === "object") ? raw : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function rememberClientSecret(cid, secret) {
+      const cleanCid = sanitizeId(cid);
+      if (!cleanCid) return;
+      const map = loadKnownSecretsMap();
+      if (secret) map[cleanCid] = String(secret).trim();
+      else if (!(cleanCid in map)) map[cleanCid] = "";
+      localStorage.setItem(STORAGE_KEY_SECRETS_MAP, JSON.stringify(map));
+      refreshKnownClientsDatalist();
+    }
+
+    function lookupClientSecret(cid) {
+      const cleanCid = sanitizeId(cid);
+      if (!cleanCid) return "";
+      const map = loadKnownSecretsMap();
+      return String(map[cleanCid] || "");
+    }
+
+    function refreshKnownClientsDatalist() {
+      const dl = document.getElementById("knownClientsList");
+      if (!dl) return;
+      const map = loadKnownSecretsMap();
+      const ids = Object.keys(map).filter(Boolean);
+      if (typeof state !== "undefined" && state.cfg && state.cfg.targetClientId && !ids.includes(state.cfg.targetClientId)) {
+        ids.unshift(state.cfg.targetClientId);
+      }
+      dl.innerHTML = ids.map((id) => `<option value="${escapeHtml(id)}"></option>`).join("");
+    }
 
     const urlParams = new URLSearchParams(window.location.search);
     let activeSlot = sanitizeId(urlParams.get("slot") || "") || "1";
@@ -1602,7 +1651,11 @@
       }
     } else if (urlClientId && urlClientId !== state.cfg.targetClientId) {
       state.cfg.targetClientId = urlClientId;
+      state.cfg.readSecret = lookupClientSecret(urlClientId);
       localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(state.cfg));
+    }
+    if (state.cfg.targetClientId) {
+      rememberClientSecret(state.cfg.targetClientId, state.cfg.readSecret);
     }
 
     function topics() {
@@ -2975,15 +3028,19 @@
       return DEFAULT_PUBLIC_SCREEN_URL;
     }
 
-    function encodeCompactBindToken(autoFs = true) {
+    function encodeCompactBindToken(autoFs = true, overrideCid = "") {
+      const targetCid = sanitizeId(overrideCid) || state.cfg.targetClientId || "";
+      const rs = (targetCid === state.cfg.targetClientId)
+        ? (state.cfg.readSecret || lookupClientSecret(targetCid))
+        : lookupClientSecret(targetCid);
       const compact = {
         u: state.cfg.url,
         p: state.cfg.prefix || "ctrl",
         d: state.cfg.deviceId || "pc01",
-        t: state.cfg.targetClientId || "",
+        t: targetCid,
         un: state.cfg.username,
         pw: state.cfg.password,
-        rs: state.cfg.readSecret || "",
+        rs,
         vw: state.viewMode || "result",
         th: currentTheme,
         lg: currentLang,
@@ -3019,18 +3076,57 @@
       const baseInput = document.getElementById("qrBaseUrl");
       const base = (baseInput?.value || "").trim() || getPublicScreenBaseUrl();
       if (base && /^https?:\/\//i.test(base)) localStorage.setItem(STORAGE_KEY_PUBLIC_BASE, base);
-      const cid = state.cfg.targetClientId || "";
-      document.getElementById("qrCidPill").textContent = `client_id: ${cid || "—"}`;
-      if (!isCfgValid(state.cfg)) {
+      const cidInput = document.getElementById("qrTargetClientId");
+      const cid = sanitizeId(cidInput?.value || "") || state.cfg.targetClientId || "";
+      if (!state.cfg.url || !state.cfg.username || !state.cfg.password || !cid) {
         document.getElementById("qrFullUrl").value = "";
         document.getElementById("qrCanvasWrap").innerHTML = "";
         return;
       }
-      const token = encodeCompactBindToken(true);
+      const token = encodeCompactBindToken(true, cid);
       const cleanBase = base.split("#")[0].split("?")[0];
       const fullUrl = `${cleanBase}?client_id=${encodeURIComponent(cid)}&fs=1#bind=${encodeURIComponent(token)}`;
       document.getElementById("qrFullUrl").value = fullUrl;
       renderQrInto(document.getElementById("qrCanvasWrap"), fullUrl);
+    }
+
+    function resetQrAutoHideTimer() {
+      clearTimeout(qrHideTimer);
+      clearInterval(qrTickTimer);
+      let left = QR_AUTO_HIDE_SEC;
+      const cdEl = document.getElementById("qrCountdown");
+      if (cdEl) cdEl.textContent = `${left}s`;
+      qrTickTimer = setInterval(() => {
+        left -= 1;
+        if (cdEl) cdEl.textContent = `${Math.max(0, left)}s`;
+        if (left <= 0) closeQrModal();
+      }, 1000);
+      qrHideTimer = setTimeout(closeQrModal, QR_AUTO_HIDE_SEC * 1000);
+    }
+
+    async function applyManualTargetClientId(rawCid) {
+      const nextCid = sanitizeId(rawCid);
+      if (!nextCid) return;
+      const changed = nextCid !== state.cfg.targetClientId;
+      state.cfg.targetClientId = nextCid;
+      if (changed) {
+        // 切换至新的 client_id 时自动匹配已记忆的对应只读密钥，未记忆则置空避免用旧密钥触发 401
+        state.cfg.readSecret = lookupClientSecret(nextCid);
+      }
+      rememberClientSecret(nextCid, state.cfg.readSecret);
+      localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(state.cfg));
+      try {
+        history.replaceState(null, "", `${window.location.pathname}?client_id=${encodeURIComponent(nextCid)}`);
+      } catch {}
+      const cidInput = document.getElementById("qrTargetClientId");
+      if (cidInput) cidInput.value = nextCid;
+      renderStatusStrip();
+      refreshQrModal();
+      if (changed) {
+        await reloadBindingStorage();
+        if (isCfgValid(state.cfg)) connectBroker();
+        showToast(t("tip.switchedClient").replace("{cid}", nextCid), 2200, "ok");
+      }
     }
 
     const QR_AUTO_HIDE_SEC = 30;
@@ -3046,44 +3142,44 @@
       clearInterval(qrTickTimer); qrTickTimer = null;
     }
 
-    function openQrModal() {
+    function openQrModal(focusClientInput = false) {
       if (!isCfgValid(state.cfg)) { openBindModal(); return; }
       const modal = document.getElementById("qrModal");
-      if (modal && modal.classList.contains("open")) {
+      if (modal && modal.classList.contains("open") && !focusClientInput) {
         closeQrModal();
         return;
       }
       const baseInput = document.getElementById("qrBaseUrl");
       if (baseInput && !baseInput.value.trim()) baseInput.value = getPublicScreenBaseUrl();
+      const cidInput = document.getElementById("qrTargetClientId");
+      if (cidInput) cidInput.value = state.cfg.targetClientId || "";
+      refreshKnownClientsDatalist();
       modal.classList.add("open");
       const btn = document.getElementById("btnShareQr");
       if (btn) btn.classList.add("is-active");
       refreshQrModal();
-
-      // 30 秒倒计时后自动隐藏
-      clearTimeout(qrHideTimer);
-      clearInterval(qrTickTimer);
-      let left = QR_AUTO_HIDE_SEC;
-      const cdEl = document.getElementById("qrCountdown");
-      if (cdEl) cdEl.textContent = `${left}s`;
-      qrTickTimer = setInterval(() => {
-        left -= 1;
-        if (cdEl) cdEl.textContent = `${Math.max(0, left)}s`;
-        if (left <= 0) closeQrModal();
-      }, 1000);
-      qrHideTimer = setTimeout(closeQrModal, QR_AUTO_HIDE_SEC * 1000);
+      resetQrAutoHideTimer();
+      if (focusClientInput && cidInput) {
+        cidInput.focus();
+        cidInput.select();
+      }
     }
 
     function downloadBoundScreenHtml() {
-      if (!isCfgValid(state.cfg)) { openBindModal(); return; }
+      const overrideCid = sanitizeId(document.getElementById("qrTargetClientId")?.value || "");
+      const targetCid = overrideCid || state.cfg.targetClientId;
+      if (!state.cfg.url || !state.cfg.username || !state.cfg.password || !targetCid) { openBindModal(); return; }
+      const rs = (targetCid === state.cfg.targetClientId)
+        ? (state.cfg.readSecret || lookupClientSecret(targetCid))
+        : lookupClientSecret(targetCid);
       const prebound = {
         url: state.cfg.url,
         prefix: state.cfg.prefix || "ctrl",
         deviceId: state.cfg.deviceId || "pc01",
-        targetClientId: state.cfg.targetClientId,
+        targetClientId: targetCid,
         username: state.cfg.username,
         password: state.cfg.password,
-        readSecret: state.cfg.readSecret || "",
+        readSecret: rs,
         label: state.cfg.label || "",
         view: state.viewMode || "result",
         theme: currentTheme,
@@ -3104,7 +3200,7 @@
       if (vp) vp.innerHTML = `<div class="result-empty">—</div>`;
       docClone.querySelectorAll("input").forEach((inp) => inp.removeAttribute("value"));
       const rawHtml = "<!DOCTYPE html>\n" + docClone.outerHTML.replace("<head>", "<head>\n  " + injectScript);
-      const fname = `screen_${sanitizeId(state.cfg.targetClientId) || "bound"}.html`;
+      const fname = `screen_${sanitizeId(targetCid) || "bound"}.html`;
       downloadBlob(new Blob([rawHtml], { type: "text/html; charset=utf-8" }), fname);
     }
 
@@ -3254,7 +3350,8 @@
 
       document.getElementById("themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
       document.getElementById("langSelect").addEventListener("change", (e) => { currentLang = e.target.value; localStorage.setItem(STORAGE_KEY_LANG, currentLang); applyI18n(); });
-      document.getElementById("btnShareQr").addEventListener("click", openQrModal);
+      document.getElementById("btnShareQr").addEventListener("click", () => openQrModal(false));
+      document.getElementById("metricTargetItem").addEventListener("click", () => openQrModal(true));
       document.getElementById("btnImmersiveSidebar").addEventListener("click", () => setSidebarOpen(!sbState.open));
       document.getElementById("btnImmersiveToggleView").addEventListener("click", () => {
         if (window.innerWidth <= 900) {
@@ -3264,10 +3361,22 @@
           setViewMode(order[(order.indexOf(state.viewMode) + 1) % order.length]);
         }
       });
-      document.getElementById("btnImmersiveQr").addEventListener("click", openQrModal);
+      document.getElementById("btnImmersiveQr").addEventListener("click", () => openQrModal(false));
       document.getElementById("btnCloseQr").addEventListener("click", closeQrModal);
       document.getElementById("btnDoneQr").addEventListener("click", closeQrModal);
-      document.getElementById("qrBaseUrl").addEventListener("input", refreshQrModal);
+      document.getElementById("qrBaseUrl").addEventListener("input", () => { refreshQrModal(); resetQrAutoHideTimer(); });
+      document.getElementById("qrTargetClientId").addEventListener("input", () => { refreshQrModal(); resetQrAutoHideTimer(); });
+      document.getElementById("qrTargetClientId").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applyManualTargetClientId(e.currentTarget.value);
+          resetQrAutoHideTimer();
+        }
+      });
+      document.getElementById("btnApplyQrClient").addEventListener("click", () => {
+        applyManualTargetClientId(document.getElementById("qrTargetClientId").value);
+        resetQrAutoHideTimer();
+      });
       document.getElementById("btnCopyQrUrl").addEventListener("click", (e) => {
         copyTextWithFeedback(document.getElementById("qrFullUrl").value, e.currentTarget);
       });
@@ -3303,20 +3412,33 @@
         }
       });
       document.getElementById("btnSaveBind").addEventListener("click", async () => {
+        const nextTarget = sanitizeId(document.getElementById("cfgTarget").value);
+        const inputSecret = document.getElementById("cfgReadSecret").value.trim();
+        const cidChanged = nextTarget !== state.cfg.targetClientId;
+        const resolvedSecret = (cidChanged && inputSecret === state.cfg.readSecret)
+          ? lookupClientSecret(nextTarget)
+          : inputSecret;
         const next = {
           url: document.getElementById("cfgUrl").value.trim(),
           prefix: document.getElementById("cfgPrefix").value.trim() || "ctrl",
           deviceId: sanitizeId(document.getElementById("cfgDevice").value) || "pc01",
-          targetClientId: sanitizeId(document.getElementById("cfgTarget").value),
+          targetClientId: nextTarget,
           label: document.getElementById("cfgLabel").value.trim(),
           username: document.getElementById("cfgUser").value.trim(),
           password: document.getElementById("cfgPass").value,
-          readSecret: document.getElementById("cfgReadSecret").value.trim()
+          readSecret: resolvedSecret
         };
         if (!isCfgValid(next)) { document.getElementById("bindError").textContent = t("err.cfgIncomplete"); return; }
         state.cfg = next;
+        rememberClientSecret(next.targetClientId, next.readSecret);
         localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(next));
+        try {
+          history.replaceState(null, "", `${window.location.pathname}?client_id=${encodeURIComponent(next.targetClientId)}`);
+        } catch {}
         document.getElementById("bindModal").classList.remove("open");
+        const qrCidEl = document.getElementById("qrTargetClientId");
+        if (qrCidEl) qrCidEl.value = next.targetClientId;
+        if (document.getElementById("qrModal").classList.contains("open")) refreshQrModal();
         // 切换绑定目标时自动切到该手机专属本地库，绝不与旧目标串台
         await reloadBindingStorage();
         connectBroker();
