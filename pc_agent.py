@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
@@ -64,7 +65,11 @@ CHUNK_RAW_BYTES = 48 * 1024  # 每片 48KB 原始字节，Base64 后约 64KB
 GZIP_MIN_BYTES = 16 * 1024  # 超过 16KB 的文本类报告自动启用 gzip 压缩传输
 GZIP_COMPRESSIBLE_EXTS = frozenset({"html", "htm", "txt", "md", "json", "csv", "svg", "xml"})
 CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
-SCREEN_ALLOWED_ACTIONS = frozenset({"history_list", "history_fetch_file"})
+SCREEN_ALLOWED_ACTIONS = frozenset({"history_list", "history_fetch_file", "history_get_item"})
+PROGRESS_QOS1_STAGES = frozenset({"start", "done", "cancelled", "error", "steer", "queued"})
+SCREEN_REPLAY_GUARD_LIMIT = 256
+CHUNK_CACHE_MAX_ITEMS = 24
+COALESCE_WINDOW_SEC = 1.5
 
 
 def configure_file_logging(log_dir: Path) -> Optional[Path]:
@@ -467,6 +472,8 @@ class ClientSession:
             dsh_sessions_dir=reports_root.parent / "dsh_sessions",
         )
         self.last_active_ts = time.time()
+        self.last_llm_active_ts = self.last_active_ts
+        self.runner_released = False
         self.active_tasks = 0
         self._lock = threading.Lock()
         self._active_cancels: Dict[str, threading.Event] = {}
@@ -578,8 +585,16 @@ class ClientSession:
         """释放闲置会话的底层引擎子进程与事件循环（保留轻量会话元数据与历史缓存，下次请求自动冷启恢复）。"""
         try:
             self.mcp_bridge.close()
+            self.runner_released = True
         except Exception:
             pass
+
+    def mark_llm_active(self) -> None:
+        with self._lock:
+            now = time.time()
+            self.last_active_ts = now
+            self.last_llm_active_ts = now
+            self.runner_released = False
 
     def get_steers(self, req_id: str) -> List[str]:
         with self._lock:
@@ -605,11 +620,11 @@ class ClientSession:
         return ok, mode, matched_rid
 
     def get_screen_replay_guard(self, screen_id: str) -> ReplayGuard:
-        """为绑定到当前客户端的每块只读大屏分配独立防重放表，避免 N 屏互相干扰。"""
+        """为绑定到当前客户端的每块只读大屏分配独立防重放表，支持单机挂载 256 块屏互不干扰。"""
         with self._lock:
             guard = self._screen_replay_guards.get(screen_id)
             if guard is None:
-                if len(self._screen_replay_guards) >= 64:
+                if len(self._screen_replay_guards) >= SCREEN_REPLAY_GUARD_LIMIT:
                     oldest_key = next(iter(self._screen_replay_guards.keys()))
                     self._screen_replay_guards.pop(oldest_key, None)
                 guard = ReplayGuard(ttl_sec=max(120, self._max_skew_sec * 2))
@@ -714,10 +729,17 @@ class ClientSessionManager:
                 "active_tasks": sum(s.active_tasks for s in self._sessions.values()),
             }
 
-    def reap_idle_sessions(self, *, idle_sec: float = 3600.0, max_sessions: int = 32) -> int:
-        """回收长时间无活跃任务的闲置会话子进程，防止长跑内存与句柄累积。"""
+    def reap_idle_sessions(
+        self,
+        *,
+        idle_sec: float = 3600.0,
+        runner_idle_sec: float = 300.0,
+        max_sessions: int = 64,
+    ) -> int:
+        """两级回收：先释放短时间无对话会话的重引擎子进程（保会话与内存），再淘汰超长闲置/超限会话。"""
         now = time.time()
-        to_release: List[ClientSession] = []
+        to_release_runner: List[ClientSession] = []
+        to_evict: List[ClientSession] = []
         evicted = 0
         with self._lock:
             idle_candidates: List[Tuple[float, str, ClientSession]] = []
@@ -726,25 +748,36 @@ class ClientSessionManager:
                     continue
                 idle_for = now - float(sess.last_active_ts)
                 if idle_for >= idle_sec:
-                    to_release.append(sess)
+                    to_evict.append(sess)
                     self._sessions.pop(cid, None)
                     evicted += 1
-                else:
-                    idle_candidates.append((sess.last_active_ts, cid, sess))
+                    continue
+                # 短闲置（默认 5 分钟）仅关闭占内存的 dsh/server.py 子进程，保留会话与上下文记忆
+                llm_idle_for = now - float(sess.last_llm_active_ts)
+                if llm_idle_for >= runner_idle_sec and not sess.runner_released:
+                    to_release_runner.append(sess)
+                idle_candidates.append((sess.last_active_ts, cid, sess))
             # 超出最大会话容量时按 LRU 淘汰最久未活跃的空闲会话
             if len(self._sessions) > max_sessions and idle_candidates:
                 idle_candidates.sort(key=lambda item: item[0])
                 excess = len(self._sessions) - max_sessions
                 for _, cid, sess in idle_candidates[:excess]:
                     if cid in self._sessions:
-                        to_release.append(sess)
+                        to_evict.append(sess)
                         self._sessions.pop(cid, None)
                         evicted += 1
-        for sess in to_release:
+        for sess in to_release_runner:
             sess.release_idle_resources()
-        if evicted:
-            LOGGER.info("已回收闲置客户端会话与子进程 count=%d remaining=%d", evicted, len(self._sessions))
-        return evicted
+        for sess in to_evict:
+            sess.release_idle_resources()
+        if to_release_runner or evicted:
+            LOGGER.info(
+                "闲置资源回收完成 runner_released=%d sessions_evicted=%d remaining=%d",
+                len(to_release_runner),
+                evicted,
+                len(self._sessions),
+            )
+        return evicted + len(to_release_runner)
 
     def cancel_all_active(self) -> List[Tuple[ClientSession, List[str]]]:
         """优雅下线前中止所有客户端运行中的任务并返回清单以便通知前端。"""
@@ -884,11 +917,17 @@ def load_config(
         "max_skew_sec": int(pick("max_skew_sec", "MQTT_MAX_SKEW_SEC", 60)),
         "keepalive": int(pick("keepalive", "MQTT_KEEPALIVE", 30)),
         "max_file_mb": float(pick("max_file_mb", "MQTT_MAX_FILE_MB", 5.0)),
-        "max_workers": max(4, int(pick("max_workers", "MQTT_MAX_WORKERS", 12))),
+        "max_workers": max(4, int(pick("max_workers", "MQTT_MAX_WORKERS", 16))),
+        "io_workers": max(8, int(pick("io_workers", "MQTT_IO_WORKERS", 24))),
         "per_client_concurrency": max(1, int(pick("per_client_concurrency", "MQTT_PER_CLIENT_CONCURRENCY", 2))),
+        "llm_max_concurrency": max(1, int(pick("llm_max_concurrency", "MQTT_LLM_MAX_CONCURRENCY", 8))),
+        "max_sessions": max(16, int(pick("max_sessions", "MQTT_MAX_SESSIONS", 64))),
         "session_idle_sec": max(120, int(pick("session_idle_sec", "MQTT_SESSION_IDLE_SEC", 3600))),
+        "runner_idle_sec": max(60, int(pick("runner_idle_sec", "MQTT_RUNNER_IDLE_SEC", 300))),
         "max_history_per_client": max(20, int(pick("max_history_per_client", "MQTT_MAX_HISTORY_PER_CLIENT", 300))),
         "heartbeat_sec": max(15, int(pick("heartbeat_sec", "MQTT_HEARTBEAT_SEC", 45))),
+        "mqtt_max_inflight": max(20, int(pick("mqtt_max_inflight", "MQTT_MAX_INFLIGHT", 200))),
+        "mqtt_max_queued": max(100, int(pick("mqtt_max_queued", "MQTT_MAX_QUEUED", 5000))),
         "clients": clients_raw,
         "mcp": {
             "mcp_dir": str(os.getenv("QINLING_MCP_DIR") or mcp_raw.get("mcp_dir") or "d:/qinling/mcp"),
@@ -964,10 +1003,24 @@ class RemoteControlAgent:
         self.topic_cmd_wildcard = f"{prefix}/{self.device_id}/cmd/+"
         self.topic_screen_req_wildcard = f"{prefix}/{self.device_id}/screen_req/+/+"
 
-        self.executor = ThreadPoolExecutor(
+        self.chat_executor = ThreadPoolExecutor(
             max_workers=cfg["max_workers"],
-            thread_name_prefix="pc-worker",
+            thread_name_prefix="pc-chat",
         )
+        # 兼容既有属性名，确保测试与外部调用方无缝衔接
+        self.executor = self.chat_executor
+        self.io_executor = ThreadPoolExecutor(
+            max_workers=int(cfg.get("io_workers", 24)),
+            thread_name_prefix="pc-io",
+        )
+        self._llm_max_concurrency = max(1, int(cfg.get("llm_max_concurrency", 8)))
+        self._llm_sem = threading.Semaphore(self._llm_max_concurrency)
+        self._llm_queue_lock = threading.Lock()
+        self._llm_waiting = 0
+        self._chunk_cache_lock = threading.Lock()
+        self._chunk_cache: "OrderedDict[Tuple[str, str, bool], Dict[str, Any]]" = OrderedDict()
+        self._coalesce_lock = threading.Lock()
+        self._screen_fetch_recent: Dict[Tuple[str, str], float] = {}
         self._stopping = False
         self._stop_event = threading.Event()
         self._connected = False
@@ -1006,6 +1059,10 @@ class RemoteControlAgent:
         )
         self.client.will_set(self.topic_status, payload=will_payload, qos=1, retain=True)
         self.client.reconnect_delay_set(min_delay=1, max_delay=30)
+        if hasattr(self.client, "max_inflight_messages_set"):
+            self.client.max_inflight_messages_set(int(cfg.get("mqtt_max_inflight", 200)))
+        if hasattr(self.client, "max_queued_messages_set"):
+            self.client.max_queued_messages_set(int(cfg.get("mqtt_max_queued", 5000)))
 
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
@@ -1098,10 +1155,12 @@ class RemoteControlAgent:
         if stage != "start":
             stamp = time.strftime("%H:%M:%S", time.localtime(now_ts))
             session.append_active_log(req_id, f"{stamp} [{pct_clamped}%] {text}", pct_clamped)
+        # 关键生命周期阶段保留 QoS 1 确保不丢；高频思考/传输进度改用 QoS 0 显著压低 Serverless 150 屏扇出开销
+        prog_qos = 1 if stage in PROGRESS_QOS1_STAGES else 0
         self._publish_json(
             session.topic_progress,
             payload,
-            qos=1,
+            qos=prog_qos,
             retain=False,
         )
 
@@ -1128,21 +1187,25 @@ class RemoteControlAgent:
             retain=False,
         )
 
-    def _send_file_chunks(
+    def _get_prepared_file_chunks(
         self,
-        session: ClientSession,
-        req_id: str,
         file_meta: Dict[str, Any],
-        progress_seq_start: int = 90,
-        cancel_event: Optional[threading.Event] = None,
-        topic_override: Optional[str] = None,
-        emit_transfer_progress: bool = True,
-        source: str = "chat",
-        chunk_indices: Optional[List[int]] = None,
+        *,
         allow_gzip: bool = True,
-    ) -> None:
-        if cancel_event is not None and cancel_event.is_set():
-            raise TaskCancelledError("任务已被用户中止")
+    ) -> Dict[str, Any]:
+        """读取并缓存热点文件的压缩分片列表（LRU 24 份），150 屏同拉最新报告零重复读盘与压缩。"""
+        file_id = str(file_meta.get("file_id") or "")
+        sha = str(file_meta.get("sha256") or "")
+        cache_key = (file_id, sha, bool(allow_gzip))
+        cache = getattr(self, "_chunk_cache", None)
+        cache_lock = getattr(self, "_chunk_cache_lock", None)
+        if cache is not None and cache_lock is not None and file_id and sha:
+            with cache_lock:
+                hit = cache.get(cache_key)
+                if hit is not None:
+                    cache.move_to_end(cache_key)
+                    return hit
+
         file_path = Path(file_meta["path"])
         raw_bytes = file_path.read_bytes()
         max_bytes = int(self.cfg["max_file_mb"] * 1024 * 1024)
@@ -1160,7 +1223,40 @@ class RemoteControlAgent:
                 wire_bytes = gz_bytes
                 encoding = "gzip"
 
-        chunks = slice_file_chunks(wire_bytes, CHUNK_RAW_BYTES)
+        prepared = {
+            "raw_size": len(raw_bytes),
+            "wire_size": len(wire_bytes),
+            "encoding": encoding,
+            "chunks": slice_file_chunks(wire_bytes, CHUNK_RAW_BYTES),
+        }
+        if cache is not None and cache_lock is not None and file_id and sha:
+            with cache_lock:
+                cache[cache_key] = prepared
+                cache.move_to_end(cache_key)
+                while len(cache) > CHUNK_CACHE_MAX_ITEMS:
+                    cache.popitem(last=False)
+        return prepared
+
+    def _send_file_chunks(
+        self,
+        session: ClientSession,
+        req_id: str,
+        file_meta: Dict[str, Any],
+        progress_seq_start: int = 90,
+        cancel_event: Optional[threading.Event] = None,
+        topic_override: Optional[str] = None,
+        emit_transfer_progress: bool = True,
+        source: str = "chat",
+        chunk_indices: Optional[List[int]] = None,
+        allow_gzip: bool = True,
+    ) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise TaskCancelledError("任务已被用户中止")
+        prepared = self._get_prepared_file_chunks(file_meta, allow_gzip=allow_gzip)
+        chunks: List[str] = prepared["chunks"]
+        raw_size = int(prepared["raw_size"])
+        wire_size = int(prepared["wire_size"])
+        encoding = str(prepared["encoding"])
         total = len(chunks)
         if chunk_indices is not None:
             valid_indices = sorted({int(i) for i in chunk_indices if isinstance(i, int) and 0 <= i < total})
@@ -1181,8 +1277,8 @@ class RemoteControlAgent:
                     "filename": file_meta["filename"],
                     "mime": file_meta["mime"],
                     "format": file_meta.get("format", ""),
-                    "size": len(raw_bytes),
-                    "wire_size": len(wire_bytes),
+                    "size": raw_size,
+                    "wire_size": wire_size,
                     "encoding": encoding,
                     "sha256": file_meta["sha256"],
                     "chunk_idx": idx,
@@ -1321,10 +1417,11 @@ class RemoteControlAgent:
             return
 
         cancel_event = session.register_cancel(req_id)
-        self.executor.submit(self._execute_async, session, parsed, cancel_event)
+        target_pool = self.chat_executor if parsed["action"] == "chat" else self.io_executor
+        target_pool.submit(self._execute_async, session, parsed, cancel_event)
 
     def _handle_screen_request(self, target_cid: str, screen_id: str, raw_payload: str) -> None:
-        """处理只读大屏的定向查询（仅允许 history_list / history_fetch_file，响应仅发往该单屏）。"""
+        """处理只读大屏的定向查询（仅允许 history_list / history_get_item / history_fetch_file，运行在独立 IO 线程池）。"""
         prefix = self.cfg["topic_prefix"]
         resp_topic = f"{prefix}/{self.device_id}/screen_resp/{target_cid}/{screen_id}"
         file_topic = f"{prefix}/{self.device_id}/screen_file/{target_cid}/{screen_id}"
@@ -1351,7 +1448,7 @@ class RemoteControlAgent:
             self._publish_resp(session, req_id, code, message, {}, topic_override=resp_topic)
             return
 
-        self.executor.submit(self._execute_screen_async, session, parsed, resp_topic, file_topic)
+        self.io_executor.submit(self._execute_screen_async, session, parsed, resp_topic, file_topic)
 
     def _execute_screen_async(
         self,
@@ -1366,12 +1463,14 @@ class RemoteControlAgent:
         params = parsed["params"]
         try:
             if action == "history_list":
+                summary_only = bool(params.get("summary_only", True))
                 items = self.history.list_tasks(
                     keyword=str(params.get("keyword", "")),
                     limit=min(100, max(1, int(params.get("limit", 40)))),
                     client_id=session.client_id,
                     start_ts=int(params["start_ts"]) if params.get("start_ts") else None,
                     end_ts=int(params["end_ts"]) if params.get("end_ts") else None,
+                    summary_only=summary_only,
                 )
                 self._publish_resp(
                     session,
@@ -1384,6 +1483,21 @@ class RemoteControlAgent:
                         "active_tasks": session.get_active_snapshots(),
                         "source": "screen_history",
                     },
+                    topic_override=resp_topic,
+                )
+                return
+            if action == "history_get_item":
+                target_rid = str(params.get("req_id", "")).strip()
+                item = self.history.get_task_detail(target_rid, client_id=session.client_id)
+                if item is None:
+                    self._publish_resp(session, req_id, 404, f"task not found: {target_rid}", {}, topic_override=resp_topic)
+                    return
+                self._publish_resp(
+                    session,
+                    req_id,
+                    0,
+                    "ok",
+                    {"item": item, "source": "screen_detail"},
                     topic_override=resp_topic,
                 )
                 return
@@ -1407,15 +1521,34 @@ class RemoteControlAgent:
                 }
                 req_chunks = params.get("chunk_indices")
                 chunk_indices = req_chunks if isinstance(req_chunks, list) else None
-                self._send_file_chunks(
-                    session,
-                    req_id,
-                    file_meta,
-                    topic_override=file_topic,
-                    emit_transfer_progress=False,
-                    source="screen_fetch",
-                    chunk_indices=chunk_indices,
-                )
+                # 150 屏抗惊群：同一 target_cid 在 1.5s 窗口内多屏拉同一份完整文件时，自动合并走共享通道由 Broker 扇出
+                target_file_topic = file_topic
+                skip_duplicate_send = False
+                if chunk_indices is None and bool(params.get("allow_coalesce", False)):
+                    now_m = time.monotonic()
+                    ckey = (session.client_id, file_id)
+                    with self._coalesce_lock:
+                        # 清理过期窗口
+                        for k_old, ts_old in list(self._screen_fetch_recent.items()):
+                            if now_m - ts_old > 10.0:
+                                self._screen_fetch_recent.pop(k_old, None)
+                        prev_ts = self._screen_fetch_recent.get(ckey, 0.0)
+                        if prev_ts > 0 and (now_m - prev_ts) <= COALESCE_WINDOW_SEC:
+                            # 已有同组广播在途，走共享频道合并（不重复发 150 遍）
+                            skip_duplicate_send = True
+                        else:
+                            self._screen_fetch_recent[ckey] = now_m
+                            target_file_topic = session.topic_file
+                if not skip_duplicate_send:
+                    self._send_file_chunks(
+                        session,
+                        req_id,
+                        file_meta,
+                        topic_override=target_file_topic,
+                        emit_transfer_progress=False,
+                        source="screen_broadcast" if target_file_topic == session.topic_file else "screen_fetch",
+                        chunk_indices=chunk_indices,
+                    )
                 self._publish_resp(
                     session,
                     req_id,
@@ -1455,12 +1588,14 @@ class RemoteControlAgent:
                 self._handle_chat_action(session, req_id, params, cancel_event=cancel_event)
                 return
             if action == "history_list":
+                summary_only = bool(params.get("summary_only", True))
                 items = self.history.list_tasks(
                     keyword=str(params.get("keyword", "")),
                     limit=int(params.get("limit", 30)),
                     client_id=session.client_id,
                     start_ts=int(params["start_ts"]) if params.get("start_ts") else None,
                     end_ts=int(params["end_ts"]) if params.get("end_ts") else None,
+                    summary_only=summary_only,
                 )
                 self._publish_resp(
                     session,
@@ -1473,6 +1608,14 @@ class RemoteControlAgent:
                         "active_tasks": session.get_active_snapshots(),
                     },
                 )
+                return
+            if action == "history_get_item":
+                target_rid = str(params.get("req_id", "")).strip()
+                item = self.history.get_task_detail(target_rid, client_id=session.client_id)
+                if item is None:
+                    self._publish_resp(session, req_id, 404, f"task not found: {target_rid}", {})
+                    return
+                self._publish_resp(session, req_id, 0, "ok", {"item": item, "source": "history_detail"})
                 return
             if action == "history_delete":
                 target_rid = str(params.get("req_id", "")).strip()
@@ -1555,12 +1698,37 @@ class RemoteControlAgent:
                 "output_format": output_format,
             },
         )
-        reply_text, report, steps = session.mcp_bridge.handle_chat(
-            user_text,
-            emit_progress=on_progress,
-            cancel_event=cancel_event,
-            engine_override=engine_override,
-        )
+
+        # 全局 LLM 并发闸门：防 30 人同时提问打爆上游 API 429 或本机重计算 CPU；支持排队透明提示与秒级取消
+        sem = getattr(self, "_llm_sem", None)
+        acquired_llm = False
+        if sem is not None:
+            acquired_llm = sem.acquire(blocking=False)
+            if not acquired_llm:
+                with self._llm_queue_lock:
+                    self._llm_waiting += 1
+                    pos = self._llm_waiting
+                try:
+                    on_progress("queued", f"系统繁忙，当前排队中（第 {pos} 位）...", 6)
+                    while not acquired_llm:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise TaskCancelledError("任务已被用户中止")
+                        acquired_llm = sem.acquire(timeout=0.35)
+                finally:
+                    with self._llm_queue_lock:
+                        self._llm_waiting = max(0, self._llm_waiting - 1)
+        try:
+            session.mark_llm_active()
+            reply_text, report, steps = session.mcp_bridge.handle_chat(
+                user_text,
+                emit_progress=on_progress,
+                cancel_event=cancel_event,
+                engine_override=engine_override,
+            )
+            session.mark_llm_active()
+        finally:
+            if sem is not None and acquired_llm:
+                sem.release()
 
         if cancel_event is not None and cancel_event.is_set():
             raise TaskCancelledError("任务已被用户中止")
@@ -1679,12 +1847,18 @@ class RemoteControlAgent:
         )
 
     def _housekeeping_loop(self) -> None:
-        """后台轻维护线程：定时发布在线心跳与回收闲置客户端子进程。"""
+        """后台轻维护线程：定时发布在线心跳与两级回收闲置子进程/会话。"""
         hb_sec = max(15.0, float(self.cfg.get("heartbeat_sec", 45)))
         idle_sec = max(120.0, float(self.cfg.get("session_idle_sec", 3600)))
+        runner_idle_sec = max(60.0, float(self.cfg.get("runner_idle_sec", 300)))
+        max_sessions = max(16, int(self.cfg.get("max_sessions", 64)))
         while not self._stop_event.wait(hb_sec):
             try:
-                self.sessions.reap_idle_sessions(idle_sec=idle_sec)
+                self.sessions.reap_idle_sessions(
+                    idle_sec=idle_sec,
+                    runner_idle_sec=runner_idle_sec,
+                    max_sessions=max_sessions,
+                )
             except Exception as exc:
                 LOGGER.warning("闲置会话回收异常: %s", exc)
             if self._connected and not self._stopping:
@@ -1712,7 +1886,8 @@ class RemoteControlAgent:
             self.sessions.close_all()
             self._publish_status("offline", "shutdown")
             self.client.disconnect()
-            self.executor.shutdown(wait=False, cancel_futures=True)
+            self.chat_executor.shutdown(wait=False, cancel_futures=True)
+            self.io_executor.shutdown(wait=False, cancel_futures=True)
         except Exception:
             pass
 

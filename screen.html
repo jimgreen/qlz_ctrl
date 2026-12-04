@@ -3185,7 +3185,11 @@
       });
 
       const pend = isPrivateScreenFile ? state.pendingReqs.get(pkt.req_id) : null;
-      const targetMsg = (pend && pend.msgId ? state.messages.find((m) => m.id === pend.msgId) : null) || msg;
+      const wantedBySelf = state.pendingFetchFiles && state.pendingFetchFiles.get(fileId);
+      if (wantedBySelf) state.pendingFetchFiles.delete(fileId);
+      const isSelfRequested = Boolean(isPrivateScreenFile || wantedBySelf);
+      const refPend = pend || wantedBySelf || null;
+      const targetMsg = (refPend && refPend.msgId ? state.messages.find((m) => m.id === refPend.msgId) : null) || msg;
       if (targetMsg) {
         targetMsg.file = {
           file_id: fileId, filename: bufObj.filename, mime: bufObj.mime, format: bufObj.format,
@@ -3193,14 +3197,14 @@
         };
         flushPutMsg(targetMsg);
         patchMessageRow(targetMsg, false);
-        if ((targetMsg.pendingAutoOpen && state.followLive) || isPrivateScreenFile) {
+        if ((targetMsg.pendingAutoOpen && state.followLive) || isSelfRequested) {
           targetMsg.pendingAutoOpen = false;
-          await loadResultForMessage(targetMsg, isPrivateScreenFile);
+          await loadResultForMessage(targetMsg, isSelfRequested);
           if (state.followLive) syncViewFromMobile("result");
         }
-      } else if (isPrivateScreenFile) {
-        // 本屏主动拉取的历史文件：只在本屏打开，绝不影响其他屏和手机
-        await loadResultByFileId(fileId, pend?.fallbackText || "", pend?.title || "");
+      } else if (isSelfRequested) {
+        // 本屏主动拉取的历史文件（含 1.5s 广播合并下发）：只在本屏打开，绝不影响其他屏和手机
+        await loadResultByFileId(fileId, refPend?.fallbackText || "", refPend?.title || "");
       }
       renderHistorySidebar();
     }
@@ -3208,8 +3212,8 @@
     async function handleBroadcastResp(pkt) {
       if (!pkt || !pkt.req_id) return;
       const data = pkt.data || {};
-      // 忽略手机端的管理类回包（history_list / cancel / steer / history_delete / history_clear / history_fetch）
-      if (data.source === "history_fetch" || Array.isArray(data.items) || data.cancelled_req_ids !== undefined || data.injected !== undefined || data.deleted !== undefined || data.cleared !== undefined) {
+      // 忽略手机端的管理类回包（history_list / history_detail / cancel / steer / history_delete / history_clear / history_fetch）
+      if (data.source === "history_fetch" || data.source === "history_detail" || Array.isArray(data.items) || data.item !== undefined || data.cancelled_req_ids !== undefined || data.injected !== undefined || data.deleted !== undefined || data.cleared !== undefined) {
         return;
       }
       const isChatLike = data.source === "chat" || typeof data.reply === "string" || pkt.code === 499 || state.messages.some((m) => m.role === "pc" && m.reqId === pkt.req_id);
@@ -3328,13 +3332,29 @@
         showToast(pkt.msg || `Error ${pkt.code}`, 3600, "danger");
         return;
       }
+      if (pend && pend.kind === "history_detail" && pkt.data && pkt.data.item) {
+        const det = pkt.data.item;
+        const target = (state.remoteHistory || []).find((r) => r.req_id === det.req_id);
+        if (target) {
+          target.reply_text = det.reply_text || target.reply_text || "";
+          target.reply_truncated = false;
+        }
+        if (state.currentResult && state.currentResult.reqId === det.req_id) {
+          const embed = extractEmbeddedHtml(det.reply_text || "");
+          state.currentResult.text = det.reply_text || "";
+          state.currentResult.embeddedHtml = embed;
+          await renderResultPane(state.currentResult, true);
+          updateBadges();
+        }
+        return;
+      }
       if (pend && pend.kind === "history_list" && pkt.data && Array.isArray(pkt.data.items)) {
         state.remoteHistory = pkt.data.items;
         reconcileStaleWorkingOnScreen(pkt.data.items, pkt.data.active_tasks || []);
         renderHistorySidebar();
         showToast(t("tip.syncedCount").replace("{n}", String(pkt.data.items.length)), 1800, "ok");
 
-        // 新屏幕首次连接为空白时，自动加载最近一条已完成结果（有附件自动拉取呈现），告别大屏空白
+        // 新屏幕首次连接为空白时，自动加载最近一条已完成结果（启用 1.5s 广播合并抗 150 屏齐上线惊群）
         if (!state.currentResult && pkt.data.items.length > 0) {
           const latestOk = pkt.data.items.find((r) => normalizeTaskStatus(r.status || "ok") === "done") || pkt.data.items[0];
           if (latestOk) {
@@ -3344,7 +3364,7 @@
             if (latestOk.file_id) {
               const cachedOk = await loadResultByFileId(latestOk.file_id, latestOk.reply_text || "", ps.main);
               if (!cachedOk) {
-                requestScreenFile(latestOk.file_id, { fallbackText: latestOk.reply_text || "", title: ps.main });
+                requestScreenFile(latestOk.file_id, { fallbackText: latestOk.reply_text || "", title: ps.main, allowCoalesce: true });
               }
             } else {
               const embed = extractEmbeddedHtml(latestOk.reply_text || "");
@@ -3354,6 +3374,9 @@
               };
               await renderResultPane(state.currentResult);
               updateBadges();
+              if (latestOk.reply_truncated && latestOk.req_id) {
+                requestScreenItemDetail(latestOk.req_id);
+              }
             }
           }
         }
@@ -3383,14 +3406,29 @@
     }
 
     async function requestScreenHistory() {
-      const reqId = await sendReadOnlyScreenRequest("history_list", { keyword: "", limit: 50 });
+      const reqId = await sendReadOnlyScreenRequest("history_list", { keyword: "", limit: 50, summary_only: true });
       if (reqId) state.pendingReqs.set(reqId, { kind: "history_list" });
     }
 
+    async function requestScreenItemDetail(targetReqId) {
+      const rid = String(targetReqId || "").trim();
+      if (!rid) return;
+      const reqId = await sendReadOnlyScreenRequest("history_get_item", { req_id: rid });
+      if (reqId) state.pendingReqs.set(reqId, { kind: "history_detail", targetReqId: rid });
+    }
+
     async function requestScreenFile(fileId, opts = {}) {
+      if (!state.pendingFetchFiles) state.pendingFetchFiles = new Map();
+      state.pendingFetchFiles.set(fileId, {
+        msgId: opts.msgId || null,
+        fallbackText: opts.fallbackText || "",
+        title: opts.title || ""
+      });
       const payload = { file_id: fileId };
       if (Array.isArray(opts.chunkIndices) && opts.chunkIndices.length > 0) {
         payload.chunk_indices = opts.chunkIndices;
+      } else if (opts.allowCoalesce) {
+        payload.allow_coalesce = true;
       }
       const reqId = await sendReadOnlyScreenRequest("history_fetch_file", payload);
       if (reqId) {
@@ -3470,11 +3508,21 @@
       });
       state.client = client;
 
+      let bootSyncTimer = null;
       client.on("connect", () => {
         state.brokerState = "connected";
         renderStatusStrip(); updateConnButton();
         client.subscribe([tp.status, tp.progress, tp.file, tp.resp, tp.screenSync, tp.screenResp, tp.screenFile], { qos: 1 });
-        if (state.cfg.readSecret) requestScreenHistory();
+        if (state.cfg.readSecret) {
+          // 150 屏抗惊群随机抖动（300ms ~ 3500ms 错峰拉取历史，保护 EMQX Serverless 峰值配额）
+          if (bootSyncTimer) clearTimeout(bootSyncTimer);
+          const jitterMs = 300 + Math.floor(Math.random() * 3200);
+          bootSyncTimer = setTimeout(() => {
+            if (state.client === client && state.brokerState === "connected") {
+              requestScreenHistory();
+            }
+          }, jitterMs);
+        }
       });
       client.on("reconnect", () => { state.brokerState = "reconnecting"; renderStatusStrip(); updateConnButton(); });
       client.on("close", () => {
@@ -3758,6 +3806,9 @@
         await renderResultPane(state.currentResult);
         updateBadges();
         if (state.viewMode === "log") setViewMode("result");
+        if (item.remote.reply_truncated && item.remote.req_id) {
+          requestScreenItemDetail(item.remote.req_id);
+        }
       }
       if (isSidebarFloatingEffective()) setSidebarOpen(false);
     }

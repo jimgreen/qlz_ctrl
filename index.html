@@ -6583,6 +6583,25 @@
         return;
       }
 
+      if (pending && pending.kind === "history_detail") {
+        if (pkt.code === 0 && pkt.data && pkt.data.item) {
+          const det = pkt.data.item;
+          const target = (state.remoteHistory || []).find((r) => r.req_id === det.req_id);
+          if (target) {
+            target.reply_text = det.reply_text || target.reply_text || "";
+            target.reply_truncated = false;
+          }
+          if (state.currentResult && state.currentResult.reqId === det.req_id) {
+            const embeddedHtml = extractEmbeddedHtml(det.reply_text || "");
+            state.currentResult.text = det.reply_text || "";
+            state.currentResult.embeddedHtml = embeddedHtml;
+            await renderResultPane(state.currentResult, true);
+            updateTabBadges();
+          }
+        }
+        return;
+      }
+
       if (pending && pending.kind === "fetch_file") {
         if (pkt.code !== 0) showToast(pkt.msg || "fetch file failed");
         return;
@@ -6717,9 +6736,18 @@
 
     async function requestRemoteHistory() {
       const kw = document.getElementById("histKeyword").value.trim();
-      const reqId = await sendSignedAction("history_list", { keyword: kw, limit: 40 });
+      const reqId = await sendSignedAction("history_list", { keyword: kw, limit: 40, summary_only: true });
       if (reqId) {
         state.pendingReqs.set(reqId, { sentAt: performance.now(), kind: "history_list" });
+      }
+    }
+
+    async function requestRemoteItemDetail(targetReqId) {
+      const rid = String(targetReqId || "").trim();
+      if (!rid) return;
+      const reqId = await sendSignedAction("history_get_item", { req_id: rid });
+      if (reqId) {
+        state.pendingReqs.set(reqId, { sentAt: performance.now(), kind: "history_detail", targetReqId: rid });
       }
     }
 
@@ -7405,6 +7433,9 @@
         await renderResultPane(state.currentResult);
         updateTabBadges();
         if (state.activeTab !== "split") switchTab("result");
+        if (item.remote.reply_truncated && item.remote.req_id) {
+          requestRemoteItemDetail(item.remote.req_id);
+        }
       }
 
       if (isSidebarFloatingEffective()) {

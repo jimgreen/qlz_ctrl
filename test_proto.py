@@ -1480,6 +1480,126 @@ class TestRemoteControlProto(unittest.TestCase):
                 # 清理测试注入的熔断状态，避免影响同进程后续测试
                 reg._record_success("scada", 1.0)
 
+    def test_scale_30_150_runner_reap_256_screens_and_chunk_cache(self) -> None:
+        """验证 30 操作 / 150 浏览场景下的短闲置子进程回收、256 屏防重放、热点分片缓存与 QoS 分流。"""
+        import hashlib
+        import threading
+        import time
+        from collections import OrderedDict
+        from pc_agent import RemoteControlAgent
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = {
+                "device_id": "pc01",
+                "topic_prefix": "ctrl",
+                "app_secret": "sec-scale",
+                "max_skew_sec": 60,
+                "per_client_concurrency": 2,
+                "clients": {},
+                "mcp": {"mcp_dir": "d:/qinling/mcp", "config_path": "", "allow_control": False},
+                "llm": {"enabled": False},
+            }
+            mgr = ClientSessionManager(cfg, tmp_path / "reports")
+
+            # 1) 30 个操作端同时在线均不被 max_sessions=64 淘汰；5 分钟无对话仅收子进程、保会话
+            sessions = [mgr.get_or_create(f"op_{i:02d}") for i in range(30)]
+            self.assertEqual(mgr.stats()["session_count"], 30)
+            closed_cnt = {"n": 0}
+            for s in sessions[:10]:
+                s.last_llm_active_ts = time.time() - 600
+                s.mcp_bridge.close = lambda: closed_cnt.__setitem__("n", closed_cnt["n"] + 1)  # type: ignore[method-assign]
+            reaped = mgr.reap_idle_sessions(idle_sec=3600, runner_idle_sec=300, max_sessions=64)
+            self.assertEqual(reaped, 10)
+            self.assertEqual(closed_cnt["n"], 10)
+            # 会话仍在（零互踢），但重子进程已释放
+            self.assertEqual(mgr.stats()["session_count"], 30)
+            self.assertTrue(all(s.runner_released for s in sessions[:10]))
+
+            # 2) 单机挂载 150 块只读大屏，所有防重放表完整保留（上限 256）
+            s0 = sessions[0]
+            for idx in range(150):
+                s0.get_screen_replay_guard(f"scr_{idx:03d}")
+            self.assertEqual(len(s0._screen_replay_guards), 150)
+
+            # 3) 热点文件分片缓存（命中后零重复读盘）与进度 QoS 分流
+            html_bytes = ("<html><body>" + ("秦岭微电网看板行\n" * 1500) + "</body></html>").encode("utf-8")
+            fp = tmp_path / "hot.html"
+            fp.write_bytes(html_bytes)
+            sha = hashlib.sha256(html_bytes).hexdigest()
+
+            class DummyInfo:
+                def wait_for_publish(self, timeout: float = 5.0) -> None:
+                    return None
+
+            pub_log: list[tuple[str, dict, int]] = []
+            agent = RemoteControlAgent.__new__(RemoteControlAgent)
+            agent.cfg = {"max_file_mb": 5.0}
+            agent._chunk_cache_lock = threading.Lock()
+            agent._chunk_cache = OrderedDict()
+            agent._publish_json = lambda topic, obj, qos=1, retain=False: (pub_log.append((topic, obj, qos)), DummyInfo())[1]  # type: ignore[method-assign]
+
+            fmeta = {
+                "file_id": "fid_hot",
+                "filename": "hot.html",
+                "path": str(fp),
+                "format": "html",
+                "mime": "text/html",
+                "size": len(html_bytes),
+                "sha256": sha,
+            }
+            p1 = agent._get_prepared_file_chunks(fmeta)
+            fp.unlink()  # 删除磁盘文件后再次获取，应直接命中内存 LRU 缓存
+            p2 = agent._get_prepared_file_chunks(fmeta)
+            self.assertIs(p1, p2)
+            self.assertEqual(p2["encoding"], "gzip")
+
+            # 进度 QoS 分流：思考步骤用 QoS 0，关键生命周期（start/done/queued）保留 QoS 1
+            s0.register_cancel("req_qos")
+            agent._emit_progress(s0, "req_qos", 0, "start", "开始", 5)
+            agent._emit_progress(s0, "req_qos", 1, "thinking", "思考中", 30)
+            agent._emit_progress(s0, "req_qos", 2, "queued", "排队中", 6)
+            agent._emit_progress(s0, "req_qos", 3, "done", "完成", 100)
+            qos_map = {item[1]["stage"]: item[2] for item in pub_log}
+            self.assertEqual(qos_map["start"], 1)
+            self.assertEqual(qos_map["thinking"], 0)
+            self.assertEqual(qos_map["queued"], 1)
+            self.assertEqual(qos_map["done"], 1)
+
+    def test_history_summary_only_and_get_item_readonly_isolation(self) -> None:
+        """验证 history_list 列表瘦身模式与 history_get_item 按客户端隔离的完整正文拉取。"""
+        from pc_agent import SCREEN_ALLOWED_ACTIONS
+
+        self.assertIn("history_get_item", SCREEN_ALLOWED_ACTIONS)
+        with tempfile.TemporaryDirectory() as tmp:
+            store = TaskHistoryStore(Path(tmp) / "hist.db")
+            long_reply = "详细调度分析结论。" * 120  # > 1000 字
+            store.save_task(
+                req_id="req_long_1",
+                client_id="mob_a",
+                user_text="日前对比分析",
+                output_format="none",
+                status="ok",
+                reply_text=long_reply,
+                progress_logs=["08:00:01 [20%] step1", "08:00:05 [80%] step2"],
+                file_meta=None,
+            )
+
+            # 列表瘦身模式：裁剪正文至 400 字、标明 reply_truncated=True 且清空冗余 progress_logs
+            slim = store.list_tasks(client_id="mob_a", limit=10, summary_only=True)
+            self.assertEqual(len(slim), 1)
+            self.assertTrue(slim[0]["reply_truncated"])
+            self.assertEqual(len(slim[0]["reply_text"]), 400)
+            self.assertEqual(slim[0]["progress_logs"], [])
+
+            # 按需单条详情：完整返回正文与步骤，且严格按 client_id 隔离
+            detail_ok = store.get_task_detail("req_long_1", client_id="mob_a")
+            self.assertIsNotNone(detail_ok)
+            self.assertFalse(detail_ok["reply_truncated"])
+            self.assertEqual(detail_ok["reply_text"], long_reply)
+            self.assertEqual(len(detail_ok["progress_logs"]), 2)
+            self.assertIsNone(store.get_task_detail("req_long_1", client_id="mob_other"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

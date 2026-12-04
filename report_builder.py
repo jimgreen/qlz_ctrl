@@ -917,6 +917,8 @@ class TaskHistoryStore:
         client_id: Optional[str] = None,
         start_ts: Optional[int] = None,
         end_ts: Optional[int] = None,
+        summary_only: bool = False,
+        summary_chars: int = 400,
     ) -> List[Dict[str, Any]]:
         safe_limit = max(1, min(int(limit), 2048))
         kw = (keyword or "").strip()
@@ -952,14 +954,68 @@ class TaskHistoryStore:
             ).fetchall()
 
         result: List[Dict[str, Any]] = []
+        cap = max(80, int(summary_chars))
         for row in rows:
             item = dict(row)
-            try:
-                item["progress_logs"] = json.loads(item.pop("progress_json", "[]"))
-            except Exception:
+            if summary_only:
+                item.pop("progress_json", None)
                 item["progress_logs"] = []
+                full_reply = str(item.get("reply_text") or "")
+                if len(full_reply) > cap:
+                    item["reply_text"] = full_reply[:cap]
+                    item["reply_truncated"] = True
+                else:
+                    item["reply_truncated"] = False
+            else:
+                try:
+                    item["progress_logs"] = json.loads(item.pop("progress_json", "[]"))
+                except Exception:
+                    item["progress_logs"] = []
+                item["reply_truncated"] = False
             result.append(item)
         return result
+
+    def get_task_detail(
+        self,
+        req_id: str,
+        client_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """按 req_id 与 client_id 严格隔离查询单条完整任务详情（含完整正文与进度日志）。"""
+        rid = (req_id or "").strip()
+        if not rid:
+            return None
+        with self._lock, self._connect() as conn:
+            if client_id is not None:
+                row = conn.execute(
+                    """
+                    SELECT req_id, client_id, created_ts, created_at, user_text, output_format, status,
+                           reply_text, progress_json, file_id, filename, mime, file_size, sha256
+                    FROM tasks
+                    WHERE req_id = ? AND client_id = ?
+                    LIMIT 1
+                    """,
+                    (rid, client_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT req_id, client_id, created_ts, created_at, user_text, output_format, status,
+                           reply_text, progress_json, file_id, filename, mime, file_size, sha256
+                    FROM tasks
+                    WHERE req_id = ?
+                    LIMIT 1
+                    """,
+                    (rid,),
+                ).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        try:
+            item["progress_logs"] = json.loads(item.pop("progress_json", "[]"))
+        except Exception:
+            item["progress_logs"] = []
+        item["reply_truncated"] = False
+        return item
 
     def get_file_record(
         self,
