@@ -776,19 +776,21 @@ def export_report(
 
 
 class TaskHistoryStore:
-    """电脑端 SQLite 任务对话与报告附件历史库。"""
+    """电脑端 SQLite 任务对话与报告附件历史库（WAL 并发模式 + 自动配额清理）。"""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, *, max_tasks_per_client: int = 300) -> None:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.max_tasks_per_client = max(20, int(max_tasks_per_client))
         self._lock = threading.Lock()
         self._init_db()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
         conn.row_factory = sqlite3.Row
         try:
+            conn.execute("PRAGMA busy_timeout = 5000")
             yield conn
             conn.commit()
         except Exception:
@@ -799,6 +801,11 @@ class TaskHistoryStore:
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = NORMAL")
+            except Exception:
+                pass
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS tasks (
@@ -868,6 +875,40 @@ class TaskHistoryStore:
                     fm.get("sha256"),
                 ),
             )
+        if self.max_tasks_per_client > 0:
+            self.prune_old_tasks(client_id=cid, keep_limit=self.max_tasks_per_client)
+
+    def prune_old_tasks(self, client_id: str, keep_limit: int = 300) -> int:
+        """按客户端保留最近 keep_limit 条记录，自动清理超限旧历史与对应磁盘报告文件。"""
+        safe_keep = max(1, int(keep_limit))
+        stale_files: List[str] = []
+        removed = 0
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT req_id, file_path
+                FROM tasks
+                WHERE client_id = ?
+                ORDER BY created_ts DESC, rowid DESC
+                LIMIT -1 OFFSET ?
+                """,
+                (client_id, safe_keep),
+            ).fetchall()
+            if rows:
+                stale_ids = [r["req_id"] for r in rows]
+                stale_files = [r["file_path"] for r in rows if r["file_path"]]
+                placeholders = ",".join("?" for _ in stale_ids)
+                cur = conn.execute(
+                    f"DELETE FROM tasks WHERE client_id = ? AND req_id IN ({placeholders})",
+                    tuple([client_id] + stale_ids),
+                )
+                removed = max(0, int(cur.rowcount))
+        for fp in stale_files:
+            try:
+                Path(fp).unlink(missing_ok=True)
+            except Exception:
+                pass
+        return removed
 
     def list_tasks(
         self,

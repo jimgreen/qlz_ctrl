@@ -19,10 +19,12 @@ from __future__ import annotations
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+import gzip
 import hashlib
 import hmac
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import platform
 import re
@@ -59,8 +61,32 @@ LOGGER = logging.getLogger("pc_agent")
 
 START_MONO = time.monotonic()
 CHUNK_RAW_BYTES = 48 * 1024  # 每片 48KB 原始字节，Base64 后约 64KB
+GZIP_MIN_BYTES = 16 * 1024  # 超过 16KB 的文本类报告自动启用 gzip 压缩传输
+GZIP_COMPRESSIBLE_EXTS = frozenset({"html", "htm", "txt", "md", "json", "csv", "svg", "xml"})
 CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 SCREEN_ALLOWED_ACTIONS = frozenset({"history_list", "history_fetch_file"})
+
+
+def configure_file_logging(log_dir: Path) -> Optional[Path]:
+    """挂载按大小轮转的本地日志文件（5MB × 5），避免长跑排障无日志可查。"""
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "pc_agent.log"
+        root_logger = logging.getLogger()
+        for h in root_logger.handlers:
+            if isinstance(h, RotatingFileHandler) and Path(getattr(h, "baseFilename", "")) == log_path.resolve():
+                return log_path
+        fh = RotatingFileHandler(
+            str(log_path),
+            maxBytes=5 * 1024 * 1024,
+            backupCount=5,
+            encoding="utf-8",
+        )
+        fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S"))
+        root_logger.addHandler(fh)
+        return log_path
+    except Exception:
+        return None
 
 ActionHandler = Callable[[Dict[str, Any]], Dict[str, Any]]
 ACTION_HANDLERS: Dict[str, ActionHandler] = {}
@@ -445,6 +471,8 @@ class ClientSession:
         self._lock = threading.Lock()
         self._active_cancels: Dict[str, threading.Event] = {}
         self._active_steers: Dict[str, List[str]] = {}
+        self._active_tasks_meta: Dict[str, Dict[str, Any]] = {}
+        self._seq_counters: Dict[str, int] = {}
         self._screen_replay_guards: Dict[str, ReplayGuard] = {}
         self._max_skew_sec = max_skew_sec
 
@@ -477,12 +505,81 @@ class ClientSession:
         with self._lock:
             self._active_cancels[req_id] = ev
             self._active_steers[req_id] = []
+            self._seq_counters[req_id] = 0
         return ev
 
     def unregister_cancel(self, req_id: str) -> None:
         with self._lock:
             self._active_cancels.pop(req_id, None)
             self._active_steers.pop(req_id, None)
+            self._active_tasks_meta.pop(req_id, None)
+            self._seq_counters.pop(req_id, None)
+
+    def next_seq(self, req_id: str) -> int:
+        """为指定任务分配线程安全、严格单调递增的进度序号，消除 steer/transfer/step 序号碰撞。"""
+        with self._lock:
+            val = self._seq_counters.get(req_id, 0) + 1
+            self._seq_counters[req_id] = val
+            return val
+
+    def start_active_task(
+        self,
+        req_id: str,
+        *,
+        prompt: str,
+        engine: str,
+        output_format: str,
+    ) -> None:
+        """记录运行中任务实时快照，供手机断线重连或新大屏连入秒补完整思考链。"""
+        with self._lock:
+            self._active_tasks_meta[req_id] = {
+                "req_id": req_id,
+                "prompt": prompt,
+                "engine": engine,
+                "output_format": output_format,
+                "started_ts": int(time.time()),
+                "percent": 5,
+                "logs": [],
+            }
+
+    def append_active_log(self, req_id: str, line: str, percent: int) -> None:
+        with self._lock:
+            meta = self._active_tasks_meta.get(req_id)
+            if meta is None:
+                return
+            meta["percent"] = max(int(meta.get("percent", 0)), max(0, min(100, int(percent))))
+            logs: List[str] = meta["logs"]
+            if not logs or logs[-1] != line:
+                logs.append(line)
+                if len(logs) > 200:
+                    del logs[: len(logs) - 200]
+
+    def get_active_snapshots(self) -> List[Dict[str, Any]]:
+        """返回当前客户端正在运行的任务快照（按启动时间正序）。"""
+        with self._lock:
+            snaps: List[Dict[str, Any]] = []
+            for rid, meta in self._active_tasks_meta.items():
+                snaps.append(
+                    {
+                        "req_id": rid,
+                        "prompt": meta.get("prompt", ""),
+                        "engine": meta.get("engine", ""),
+                        "output_format": meta.get("output_format", "html"),
+                        "started_ts": meta.get("started_ts", 0),
+                        "percent": meta.get("percent", 5),
+                        "logs": list(meta.get("logs", [])),
+                        "steers": list(self._active_steers.get(rid, [])),
+                    }
+                )
+            snaps.sort(key=lambda x: x.get("started_ts", 0))
+            return snaps
+
+    def release_idle_resources(self) -> None:
+        """释放闲置会话的底层引擎子进程与事件循环（保留轻量会话元数据与历史缓存，下次请求自动冷启恢复）。"""
+        try:
+            self.mcp_bridge.close()
+        except Exception:
+            pass
 
     def get_steers(self, req_id: str) -> List[str]:
         with self._lock:
@@ -617,6 +714,49 @@ class ClientSessionManager:
                 "active_tasks": sum(s.active_tasks for s in self._sessions.values()),
             }
 
+    def reap_idle_sessions(self, *, idle_sec: float = 3600.0, max_sessions: int = 32) -> int:
+        """回收长时间无活跃任务的闲置会话子进程，防止长跑内存与句柄累积。"""
+        now = time.time()
+        to_release: List[ClientSession] = []
+        evicted = 0
+        with self._lock:
+            idle_candidates: List[Tuple[float, str, ClientSession]] = []
+            for cid, sess in list(self._sessions.items()):
+                if sess.active_tasks > 0:
+                    continue
+                idle_for = now - float(sess.last_active_ts)
+                if idle_for >= idle_sec:
+                    to_release.append(sess)
+                    self._sessions.pop(cid, None)
+                    evicted += 1
+                else:
+                    idle_candidates.append((sess.last_active_ts, cid, sess))
+            # 超出最大会话容量时按 LRU 淘汰最久未活跃的空闲会话
+            if len(self._sessions) > max_sessions and idle_candidates:
+                idle_candidates.sort(key=lambda item: item[0])
+                excess = len(self._sessions) - max_sessions
+                for _, cid, sess in idle_candidates[:excess]:
+                    if cid in self._sessions:
+                        to_release.append(sess)
+                        self._sessions.pop(cid, None)
+                        evicted += 1
+        for sess in to_release:
+            sess.release_idle_resources()
+        if evicted:
+            LOGGER.info("已回收闲置客户端会话与子进程 count=%d remaining=%d", evicted, len(self._sessions))
+        return evicted
+
+    def cancel_all_active(self) -> List[Tuple[ClientSession, List[str]]]:
+        """优雅下线前中止所有客户端运行中的任务并返回清单以便通知前端。"""
+        with self._lock:
+            sessions = list(self._sessions.values())
+        cancelled_pairs: List[Tuple[ClientSession, List[str]]] = []
+        for sess in sessions:
+            rids = sess.cancel_tasks()
+            if rids:
+                cancelled_pairs.append((sess, rids))
+        return cancelled_pairs
+
     def close_all(self) -> None:
         with self._lock:
             sessions = list(self._sessions.values())
@@ -746,6 +886,9 @@ def load_config(
         "max_file_mb": float(pick("max_file_mb", "MQTT_MAX_FILE_MB", 5.0)),
         "max_workers": max(4, int(pick("max_workers", "MQTT_MAX_WORKERS", 12))),
         "per_client_concurrency": max(1, int(pick("per_client_concurrency", "MQTT_PER_CLIENT_CONCURRENCY", 2))),
+        "session_idle_sec": max(120, int(pick("session_idle_sec", "MQTT_SESSION_IDLE_SEC", 3600))),
+        "max_history_per_client": max(20, int(pick("max_history_per_client", "MQTT_MAX_HISTORY_PER_CLIENT", 300))),
+        "heartbeat_sec": max(15, int(pick("heartbeat_sec", "MQTT_HEARTBEAT_SEC", 45))),
         "clients": clients_raw,
         "mcp": {
             "mcp_dir": str(os.getenv("QINLING_MCP_DIR") or mcp_raw.get("mcp_dir") or "d:/qinling/mcp"),
@@ -806,8 +949,12 @@ class RemoteControlAgent:
 
         self.cfg = cfg
         self.base_dir = base_dir or Path(__file__).resolve().parent
+        configure_file_logging(self.base_dir / "data" / "logs")
         self.reports_root = self.base_dir / "data" / "reports"
-        self.history = TaskHistoryStore(self.base_dir / "data" / "history.db")
+        self.history = TaskHistoryStore(
+            self.base_dir / "data" / "history.db",
+            max_tasks_per_client=int(cfg.get("max_history_per_client", 300)),
+        )
         self.sessions = ClientSessionManager(cfg, self.reports_root, history_store=self.history)
 
         self.device_id = cfg["device_id"]
@@ -822,6 +969,9 @@ class RemoteControlAgent:
             thread_name_prefix="pc-worker",
         )
         self._stopping = False
+        self._stop_event = threading.Event()
+        self._connected = False
+        self._housekeeping_thread: Optional[threading.Thread] = None
 
         # 使用固定 client_id（不含 PID），结合本地 SingleInstanceLock 从协议与进程双层杜绝同机双开抢单
         client_id = f"pc_{self.device_id}_{socket.gethostname()}"[:60]
@@ -910,6 +1060,8 @@ class RemoteControlAgent:
                 "available_engines": avail_engines,
                 "multi_client": True,
                 "sessions": st["session_count"],
+                "active_tasks": st["active_tasks"],
+                "uptime_sec": round(time.monotonic() - START_MONO, 1),
             },
             qos=1,
             retain=True,
@@ -930,17 +1082,22 @@ class RemoteControlAgent:
         percent: int,
         extra: Optional[Dict[str, Any]] = None,
     ) -> None:
+        now_ts = int(time.time())
+        pct_clamped = max(0, min(100, int(percent)))
         payload: Dict[str, Any] = {
             "req_id": req_id,
             "client_id": session.client_id,
             "seq": seq,
             "stage": stage,
             "text": text,
-            "percent": max(0, min(100, int(percent))),
-            "ts": int(time.time()),
+            "percent": pct_clamped,
+            "ts": now_ts,
         }
         if extra:
             payload.update(extra)
+        if stage != "start":
+            stamp = time.strftime("%H:%M:%S", time.localtime(now_ts))
+            session.append_active_log(req_id, f"{stamp} [{pct_clamped}%] {text}", pct_clamped)
         self._publish_json(
             session.topic_progress,
             payload,
@@ -981,6 +1138,8 @@ class RemoteControlAgent:
         topic_override: Optional[str] = None,
         emit_transfer_progress: bool = True,
         source: str = "chat",
+        chunk_indices: Optional[List[int]] = None,
+        allow_gzip: bool = True,
     ) -> None:
         if cancel_event is not None and cancel_event.is_set():
             raise TaskCancelledError("任务已被用户中止")
@@ -992,10 +1151,24 @@ class RemoteControlAgent:
                 f"报告文件过大 ({round(len(raw_bytes) / 1024 / 1024, 2)} MB > {self.cfg['max_file_mb']} MB 上限)"
             )
 
-        chunks = slice_file_chunks(raw_bytes, CHUNK_RAW_BYTES)
+        ext = (str(file_meta.get("format") or "") or Path(file_meta.get("filename", "")).suffix.lstrip(".")).lower()
+        wire_bytes = raw_bytes
+        encoding = "raw"
+        if allow_gzip and ext in GZIP_COMPRESSIBLE_EXTS and len(raw_bytes) >= GZIP_MIN_BYTES:
+            gz_bytes = gzip.compress(raw_bytes, compresslevel=6)
+            if len(gz_bytes) < int(len(raw_bytes) * 0.85):
+                wire_bytes = gz_bytes
+                encoding = "gzip"
+
+        chunks = slice_file_chunks(wire_bytes, CHUNK_RAW_BYTES)
         total = len(chunks)
+        if chunk_indices is not None:
+            valid_indices = sorted({int(i) for i in chunk_indices if isinstance(i, int) and 0 <= i < total})
+        else:
+            valid_indices = list(range(total))
         target_topic = topic_override or session.topic_file
-        for idx, b64_part in enumerate(chunks):
+        for sent_n, idx in enumerate(valid_indices):
+            b64_part = chunks[idx]
             if cancel_event is not None and cancel_event.is_set():
                 raise TaskCancelledError("任务已被用户中止")
             info = self._publish_json(
@@ -1009,6 +1182,8 @@ class RemoteControlAgent:
                     "mime": file_meta["mime"],
                     "format": file_meta.get("format", ""),
                     "size": len(raw_bytes),
+                    "wire_size": len(wire_bytes),
+                    "encoding": encoding,
                     "sha256": file_meta["sha256"],
                     "chunk_idx": idx,
                     "total_chunks": total,
@@ -1022,17 +1197,17 @@ class RemoteControlAgent:
             except Exception:
                 pass
             if emit_transfer_progress:
-                pct = 90 + int(((idx + 1) / max(1, total)) * 9)
+                pct = 90 + int(((sent_n + 1) / max(1, len(valid_indices))) * 9)
                 self._emit_progress(
                     session,
                     req_id,
-                    progress_seq_start + idx,
+                    session.next_seq(req_id),
                     "transfer",
-                    f"正在回传 {file_meta['filename']} ({idx + 1}/{total})",
+                    f"正在回传 {file_meta['filename']} ({sent_n + 1}/{len(valid_indices)})",
                     pct,
                 )
-            if total > 1:
-                time.sleep(0.02)
+            if total > 4 and (sent_n + 1) % 6 == 0:
+                time.sleep(0.01)
 
     def _on_connect(self, client: Any, _userdata: Any, _flags: Any, reason_code: Any, *_extra: Any) -> None:
         is_ok = (reason_code == 0) if isinstance(reason_code, int) else (not getattr(reason_code, "is_failure", False))
@@ -1055,9 +1230,11 @@ class RemoteControlAgent:
                 (self.topic_screen_req_wildcard, 1),
             ]
         )
+        self._connected = True
         self._publish_status("online", "connected")
 
     def _on_disconnect(self, _client: Any, _userdata: Any, *args: Any) -> None:
+        self._connected = False
         if self._stopping:
             LOGGER.info("已主动断开连接")
             return
@@ -1122,7 +1299,7 @@ class RemoteControlAgent:
                 self._emit_progress(
                     session,
                     matched_rid,
-                    900 + int(time.time() % 90),
+                    session.next_seq(matched_rid),
                     "steer",
                     f"已插入补充/修正指令（{mode}）: {steer_text[:80]}",
                     35,
@@ -1201,7 +1378,12 @@ class RemoteControlAgent:
                     req_id,
                     0,
                     "ok",
-                    {"items": items, "count": len(items), "source": "screen_history"},
+                    {
+                        "items": items,
+                        "count": len(items),
+                        "active_tasks": session.get_active_snapshots(),
+                        "source": "screen_history",
+                    },
                     topic_override=resp_topic,
                 )
                 return
@@ -1223,6 +1405,8 @@ class RemoteControlAgent:
                     "size": rec["file_size"],
                     "sha256": rec["sha256"],
                 }
+                req_chunks = params.get("chunk_indices")
+                chunk_indices = req_chunks if isinstance(req_chunks, list) else None
                 self._send_file_chunks(
                     session,
                     req_id,
@@ -1230,6 +1414,7 @@ class RemoteControlAgent:
                     topic_override=file_topic,
                     emit_transfer_progress=False,
                     source="screen_fetch",
+                    chunk_indices=chunk_indices,
                 )
                 self._publish_resp(
                     session,
@@ -1277,7 +1462,17 @@ class RemoteControlAgent:
                     start_ts=int(params["start_ts"]) if params.get("start_ts") else None,
                     end_ts=int(params["end_ts"]) if params.get("end_ts") else None,
                 )
-                self._publish_resp(session, req_id, 0, "ok", {"items": items, "count": len(items)})
+                self._publish_resp(
+                    session,
+                    req_id,
+                    0,
+                    "ok",
+                    {
+                        "items": items,
+                        "count": len(items),
+                        "active_tasks": session.get_active_snapshots(),
+                    },
+                )
                 return
             if action == "history_delete":
                 target_rid = str(params.get("req_id", "")).strip()
@@ -1334,15 +1529,18 @@ class RemoteControlAgent:
         if output_format not in {"html", "pdf", "docx", "none"}:
             output_format = "html"
 
-        seq_counter = {"n": 0}
-
         def on_progress(stage: str, text: str, percent: int) -> None:
             if cancel_event is not None and cancel_event.is_set():
                 raise TaskCancelledError("任务已被用户中止")
-            seq_counter["n"] += 1
-            self._emit_progress(session, req_id, seq_counter["n"], stage, text, percent)
+            self._emit_progress(session, req_id, session.next_seq(req_id), stage, text, percent)
 
         used_engine = session.mcp_bridge._resolve_llm_engine(engine_override=engine_override)
+        session.start_active_task(
+            req_id,
+            prompt=user_text,
+            engine=used_engine,
+            output_format=output_format,
+        )
         # 任务启动第一时间广播指令元信息，便于绑定该手机的 N 块只读大屏同步生成提问卡片
         self._emit_progress(
             session,
@@ -1381,7 +1579,6 @@ class RemoteControlAgent:
                 session,
                 req_id,
                 file_meta,
-                progress_seq_start=seq_counter["n"] + 1,
                 cancel_event=cancel_event,
             )
 
@@ -1452,6 +1649,8 @@ class RemoteControlAgent:
             "size": rec["file_size"],
             "sha256": rec["sha256"],
         }
+        req_chunks = params.get("chunk_indices")
+        chunk_indices = req_chunks if isinstance(req_chunks, list) else None
         self._send_file_chunks(
             session,
             req_id,
@@ -1459,6 +1658,7 @@ class RemoteControlAgent:
             progress_seq_start=1,
             cancel_event=cancel_event,
             source="history_fetch",
+            chunk_indices=chunk_indices,
         )
         self._publish_resp(
             session,
@@ -1478,13 +1678,37 @@ class RemoteControlAgent:
             },
         )
 
+    def _housekeeping_loop(self) -> None:
+        """后台轻维护线程：定时发布在线心跳与回收闲置客户端子进程。"""
+        hb_sec = max(15.0, float(self.cfg.get("heartbeat_sec", 45)))
+        idle_sec = max(120.0, float(self.cfg.get("session_idle_sec", 3600)))
+        while not self._stop_event.wait(hb_sec):
+            try:
+                self.sessions.reap_idle_sessions(idle_sec=idle_sec)
+            except Exception as exc:
+                LOGGER.warning("闲置会话回收异常: %s", exc)
+            if self._connected and not self._stopping:
+                try:
+                    self._publish_status("online", "heartbeat")
+                except Exception:
+                    pass
+
     def stop(self) -> None:
-        """优雅下线：先主动更新 offline 保留消息再断开。"""
+        """优雅下线：先通知运行中任务中止、再更新 offline 保留消息并释放子进程。"""
         if self._stopping:
             return
         self._stopping = True
+        self._stop_event.set()
         LOGGER.info("正在优雅下线...")
         try:
+            cancelled_pairs = self.sessions.cancel_all_active()
+            for sess, rids in cancelled_pairs:
+                for rid in rids:
+                    try:
+                        self._emit_progress(sess, rid, sess.next_seq(rid), "cancelled", "服务端正在重启，任务已中止", 100)
+                        self._publish_resp(sess, rid, 499, "服务端重启，任务已中止", {"cancelled": True})
+                    except Exception:
+                        pass
             self.sessions.close_all()
             self._publish_status("offline", "shutdown")
             self.client.disconnect()
@@ -1493,7 +1717,7 @@ class RemoteControlAgent:
             pass
 
     def run(self) -> None:
-        """启动阻塞主循环（内置首次连接重试与断线自动重连）。"""
+        """启动阻塞主循环（内置首次连接重试、定时心跳、闲置回收与断线自动重连）。"""
         LOGGER.info(
             "启动电脑端多客户端 MCP 守护进程 device_id=%s max_workers=%d per_client=%d llm_ready=%s default_engine=%s available_engines=%s",
             self.device_id,
@@ -1503,6 +1727,12 @@ class RemoteControlAgent:
             self._default_engine(),
             self._available_engines(),
         )
+        self._housekeeping_thread = threading.Thread(
+            target=self._housekeeping_loop,
+            name="pc-housekeeping",
+            daemon=True,
+        )
+        self._housekeeping_thread.start()
         self.client.connect_async(
             host=self.cfg["broker_host"],
             port=self.cfg["broker_port"],

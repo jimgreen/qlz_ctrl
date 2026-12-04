@@ -6185,10 +6185,93 @@
       });
     }
 
-    function applyReconcileHistory(remoteItems) {
+    function applyActiveTasksSnapshot(activeTasks) {
+      if (!Array.isArray(activeTasks) || activeTasks.length === 0) return false;
+      let changed = false;
+      for (const task of activeTasks) {
+        const rid = String(task && task.req_id || "").trim();
+        if (!rid) continue;
+        let msg = state.messages.find((m) => m.role === "pc" && m.reqId === rid);
+        if (!msg) {
+          const orphan = state.messages.find((m) => m.role === "pc" && m.status === "working" && !m.reqId);
+          if (orphan) {
+            msg = orphan;
+            msg.reqId = rid;
+          }
+        }
+        if (!msg) {
+          const baseTs = Number(task.started_ts || 0) * 1000 || Date.now();
+          if (task.prompt) {
+            const uMsg = {
+              id: `u_snap_${rid}`,
+              role: "user",
+              text: String(task.prompt),
+              engine: task.engine || "",
+              outputFormat: task.output_format || "html",
+              createdAt: baseTs
+            };
+            state.messages.push(uMsg);
+            localDb.putMsg(uMsg);
+          }
+          msg = {
+            id: `p_snap_${rid}`,
+            role: "pc",
+            reqId: rid,
+            promptText: String(task.prompt || ""),
+            engine: task.engine || "",
+            outputFormat: task.output_format || "html",
+            status: "working",
+            deliveryState: "acked",
+            percent: Number(task.percent) || 5,
+            logs: [],
+            steers: [],
+            text: "",
+            collapsed: false,
+            createdAt: baseTs + 1
+          };
+          state.messages.push(msg);
+          changed = true;
+        }
+        if (msg.status !== "working") continue;
+        msg.deliveryState = "acked";
+        msg.percent = Math.max(Number(msg.percent) || 0, Number(task.percent) || 5);
+        const snapLogs = Array.isArray(task.logs) ? task.logs : [];
+        if (snapLogs.length > (msg.logs ? msg.logs.length : 0)) {
+          msg.logs = snapLogs.slice();
+          changed = true;
+        }
+        if (Array.isArray(task.steers) && task.steers.length > 0) {
+          const curSteers = normalizeSteerEntries(msg.steers, "injected");
+          const curSet = new Set(curSteers.map((s) => s.text));
+          task.steers.forEach((s) => {
+            const clean = String(s || "").trim();
+            if (clean && !curSet.has(clean)) {
+              curSteers.push({ text: clean, status: "injected" });
+              curSet.add(clean);
+              changed = true;
+            }
+          });
+          msg.steers = curSteers;
+        }
+        localDb.putMsg(msg);
+      }
+      if (changed) {
+        renderChatFeed(true);
+        renderHistorySidebar(true);
+      }
+      return changed;
+    }
+
+    function applyReconcileHistory(remoteItems, activeTasks = []) {
       state._reconciling = false;
+      const activeSet = new Set(
+        (Array.isArray(activeTasks) ? activeTasks : []).map((t) => String(t && t.req_id || "").trim()).filter(Boolean)
+      );
+      if (activeSet.size > 0) {
+        applyActiveTasksSnapshot(activeTasks);
+      }
       const stale = state.messages.filter(
-        (m) => m.role === "pc" && m.status === "working" && (!m.reqId || !state.pendingReqs.has(m.reqId))
+        (m) => m.role === "pc" && m.status === "working" && (!m.reqId || (!state.pendingReqs.has(m.reqId) && !activeSet.has(m.reqId)))
       );
       if (stale.length === 0) return;
 
@@ -6306,13 +6389,26 @@
       return out;
     }
 
+    async function gunzipUint8Array(compressedBytes) {
+      if (typeof DecompressionStream !== "undefined") {
+        const ds = new DecompressionStream("gzip");
+        const stream = new Blob([compressedBytes]).stream().pipeThrough(ds);
+        const ab = await new Response(stream).arrayBuffer();
+        return new Uint8Array(ab);
+      }
+      throw new Error("当前浏览器不支持原生 gzip 解压");
+    }
+
     async function handleFileChunkPacket(pkt) {
       const fileId = pkt.file_id;
       if (!fileId) return;
 
       const nowMs = Date.now();
       for (const [k, v] of state.fileBuffers.entries()) {
-        if (nowMs - (v.updatedAt || 0) > 10 * 60 * 1000) state.fileBuffers.delete(k);
+        if (nowMs - (v.updatedAt || 0) > 10 * 60 * 1000) {
+          if (v.retryTimer) clearTimeout(v.retryTimer);
+          state.fileBuffers.delete(k);
+        }
       }
 
       let bufObj = state.fileBuffers.get(fileId);
@@ -6324,13 +6420,17 @@
           mime: pkt.mime || "application/octet-stream",
           format: pkt.format || (pkt.filename || "").split(".").pop() || "",
           size: pkt.size || 0,
+          encoding: pkt.encoding || "raw",
           sha256: pkt.sha256 || "",
           total: pkt.total_chunks || 1,
           chunks: new Map(),
-          updatedAt: nowMs
+          updatedAt: nowMs,
+          retriedMissing: false,
+          retryTimer: null
         };
         state.fileBuffers.set(fileId, bufObj);
       }
+      if (pkt.encoding) bufObj.encoding = pkt.encoding;
       bufObj.updatedAt = nowMs;
       bufObj.chunks.set(pkt.chunk_idx, pkt.data_b64 || "");
       const chunkPct = Math.round((bufObj.chunks.size / Math.max(1, bufObj.total)) * 95);
@@ -6353,7 +6453,29 @@
         schedulePatchMessageRow(msg, false);
       }
 
-      if (bufObj.chunks.size < bufObj.total) return;
+      if (bufObj.chunks.size < bufObj.total) {
+        // 多片传输若 4 秒停顿未齐，精准按缺失下标请求补传 1 次
+        if (bufObj.retryTimer) clearTimeout(bufObj.retryTimer);
+        if (!bufObj.retriedMissing && bufObj.total > 1) {
+          bufObj.retryTimer = setTimeout(() => {
+            const cur = state.fileBuffers.get(fileId);
+            if (!cur || cur.chunks.size >= cur.total || cur.retriedMissing) return;
+            cur.retriedMissing = true;
+            const missing = [];
+            for (let i = 0; i < cur.total; i++) {
+              if (!cur.chunks.has(i)) missing.push(i);
+            }
+            if (missing.length > 0 && state.brokerState === "connected") {
+              requestRemoteFile(fileId, msg ? msg.id : null, missing);
+            }
+          }, 4200);
+        }
+        return;
+      }
+      if (bufObj.retryTimer) {
+        clearTimeout(bufObj.retryTimer);
+        bufObj.retryTimer = null;
+      }
       setResultLoadProgress(100);
 
       const parts = [];
@@ -6363,10 +6485,20 @@
         parts.push(arr);
         totalLen += arr.length;
       }
-      const merged = new Uint8Array(totalLen);
+      const wireMerged = new Uint8Array(totalLen);
       let off = 0;
-      parts.forEach((p) => { merged.set(p, off); off += p.length; });
+      parts.forEach((p) => { wireMerged.set(p, off); off += p.length; });
       state.fileBuffers.delete(fileId);
+
+      let merged = wireMerged;
+      if (bufObj.encoding === "gzip") {
+        try {
+          merged = await gunzipUint8Array(wireMerged);
+        } catch (err) {
+          showToast(String(err || "gzip decode failed"), 5000, "danger");
+          return;
+        }
+      }
 
       const actualSha = await sha256HexBytes(merged);
       if (bufObj.sha256 && actualSha !== bufObj.sha256.toLowerCase()) {
@@ -6429,7 +6561,7 @@
       if (pending && pending.kind === "reconcile_history") {
         if (pkt.code === 0 && pkt.data && Array.isArray(pkt.data.items)) {
           state.remoteHistory = pkt.data.items;
-          applyReconcileHistory(pkt.data.items);
+          applyReconcileHistory(pkt.data.items, pkt.data.active_tasks || []);
         } else {
           state._reconciling = false;
         }
@@ -6439,6 +6571,9 @@
       if (pending && pending.kind === "history_list") {
         if (pkt.code === 0 && pkt.data && Array.isArray(pkt.data.items)) {
           state.remoteHistory = pkt.data.items;
+          if (Array.isArray(pkt.data.active_tasks) && pkt.data.active_tasks.length > 0) {
+            applyActiveTasksSnapshot(pkt.data.active_tasks);
+          }
           document.getElementById("histScope").value = "remote";
           renderHistoryTable();
           renderHistorySidebar(true);
@@ -6588,8 +6723,12 @@
       }
     }
 
-    async function requestRemoteFile(fileId, targetMsgId = null) {
-      const reqId = await sendSignedAction("history_fetch_file", { file_id: fileId });
+    async function requestRemoteFile(fileId, targetMsgId = null, chunkIndices = null) {
+      const payload = { file_id: fileId };
+      if (Array.isArray(chunkIndices) && chunkIndices.length > 0) {
+        payload.chunk_indices = chunkIndices;
+      }
+      const reqId = await sendSignedAction("history_fetch_file", payload);
       if (reqId) {
         state.pendingReqs.set(reqId, { sentAt: performance.now(), msgId: targetMsgId, kind: "fetch_file" });
       }

@@ -3083,12 +3083,25 @@
       return out;
     }
 
+    async function gunzipUint8Array(compressedBytes) {
+      if (typeof DecompressionStream !== "undefined") {
+        const ds = new DecompressionStream("gzip");
+        const stream = new Blob([compressedBytes]).stream().pipeThrough(ds);
+        const ab = await new Response(stream).arrayBuffer();
+        return new Uint8Array(ab);
+      }
+      throw new Error("当前浏览器不支持原生 gzip 解压");
+    }
+
     async function handleFileChunkPacket(pkt, isPrivateScreenFile = false) {
       const fileId = pkt.file_id;
       if (!fileId) return;
       const nowMs = Date.now();
       for (const [k, v] of state.fileBuffers.entries()) {
-        if (nowMs - (v.updatedAt || 0) > 10 * 60 * 1000) state.fileBuffers.delete(k);
+        if (nowMs - (v.updatedAt || 0) > 10 * 60 * 1000) {
+          if (v.retryTimer) clearTimeout(v.retryTimer);
+          state.fileBuffers.delete(k);
+        }
       }
 
       let bufObj = state.fileBuffers.get(fileId);
@@ -3097,12 +3110,14 @@
           reqId: pkt.req_id, fileId, filename: pkt.filename || "report",
           mime: pkt.mime || "application/octet-stream",
           format: pkt.format || (pkt.filename || "").split(".").pop() || "",
-          size: pkt.size || 0, sha256: pkt.sha256 || "", total: pkt.total_chunks || 1,
+          size: pkt.size || 0, encoding: pkt.encoding || "raw", sha256: pkt.sha256 || "", total: pkt.total_chunks || 1,
           source: pkt.source || "chat",
-          chunks: new Map(), updatedAt: nowMs
+          chunks: new Map(), updatedAt: nowMs,
+          retriedMissing: false, retryTimer: null
         };
         state.fileBuffers.set(fileId, bufObj);
       }
+      if (pkt.encoding) bufObj.encoding = pkt.encoding;
       bufObj.updatedAt = nowMs;
       bufObj.chunks.set(pkt.chunk_idx, pkt.data_b64 || "");
       setResultLoadProgress(Math.round((bufObj.chunks.size / Math.max(1, bufObj.total)) * 95));
@@ -3117,7 +3132,25 @@
         };
         schedulePatchMessageRow(msg, false);
       }
-      if (bufObj.chunks.size < bufObj.total) return;
+      if (bufObj.chunks.size < bufObj.total) {
+        if (bufObj.retryTimer) clearTimeout(bufObj.retryTimer);
+        if (!bufObj.retriedMissing && bufObj.total > 1) {
+          bufObj.retryTimer = setTimeout(() => {
+            const cur = state.fileBuffers.get(fileId);
+            if (!cur || cur.chunks.size >= cur.total || cur.retriedMissing) return;
+            cur.retriedMissing = true;
+            const missing = [];
+            for (let i = 0; i < cur.total; i++) {
+              if (!cur.chunks.has(i)) missing.push(i);
+            }
+            if (missing.length > 0 && state.brokerState === "connected") {
+              requestScreenFile(fileId, { msgId: msg ? msg.id : null, chunkIndices: missing });
+            }
+          }, 4200);
+        }
+        return;
+      }
+      if (bufObj.retryTimer) { clearTimeout(bufObj.retryTimer); bufObj.retryTimer = null; }
       setResultLoadProgress(100);
 
       const parts = []; let totalLen = 0;
@@ -3125,9 +3158,19 @@
         const arr = base64ToUint8Array(bufObj.chunks.get(i) || "");
         parts.push(arr); totalLen += arr.length;
       }
-      const merged = new Uint8Array(totalLen);
-      let off = 0; parts.forEach((p) => { merged.set(p, off); off += p.length; });
+      const wireMerged = new Uint8Array(totalLen);
+      let off = 0; parts.forEach((p) => { wireMerged.set(p, off); off += p.length; });
       state.fileBuffers.delete(fileId);
+
+      let merged = wireMerged;
+      if (bufObj.encoding === "gzip") {
+        try {
+          merged = await gunzipUint8Array(wireMerged);
+        } catch (err) {
+          showToast(String(err || "gzip decode failed"), 4000, "danger");
+          return;
+        }
+      }
 
       const actualSha = await sha256HexBytes(merged);
       if (bufObj.sha256 && actualSha !== bufObj.sha256.toLowerCase()) {
@@ -3210,8 +3253,49 @@
       }
     }
 
-    function reconcileStaleWorkingOnScreen(remoteItems) {
-      const stale = state.messages.filter((m) => m.role === "pc" && m.status === "working");
+    function applyActiveTasksSnapshotOnScreen(activeTasks) {
+      if (!Array.isArray(activeTasks) || activeTasks.length === 0) return false;
+      let changed = false;
+      for (const task of activeTasks) {
+        const rid = String(task && task.req_id || "").trim();
+        if (!rid) continue;
+        const { pcMsg, created } = findOrCreateMirrorTask(rid, {
+          prompt: task.prompt || "",
+          engine: task.engine || "",
+          outputFormat: task.output_format || "html"
+        });
+        if (created) changed = true;
+        if (pcMsg.status !== "working") continue;
+        pcMsg.percent = Math.max(Number(pcMsg.percent) || 0, Number(task.percent) || 5);
+        pcMsg.collapsed = false;
+        const snapLogs = Array.isArray(task.logs) ? task.logs : [];
+        if (snapLogs.length > (pcMsg.logs ? pcMsg.logs.length : 0)) {
+          pcMsg.logs = snapLogs.slice();
+          changed = true;
+        }
+        if (Array.isArray(task.steers) && task.steers.length > 0) {
+          if (!Array.isArray(pcMsg.steers)) pcMsg.steers = [];
+          task.steers.forEach((s) => {
+            const clean = String(s || "").trim();
+            if (clean && !pcMsg.steers.includes(clean)) { pcMsg.steers.push(clean); changed = true; }
+          });
+        }
+        flushPutMsg(pcMsg);
+      }
+      if (changed) {
+        renderChatFeed(true);
+        syncViewFromMobile("log");
+        syncResultLiveStrip();
+      }
+      return changed;
+    }
+
+    function reconcileStaleWorkingOnScreen(remoteItems, activeTasks = []) {
+      const activeSet = new Set(
+        (Array.isArray(activeTasks) ? activeTasks : []).map((t) => String(t && t.req_id || "").trim()).filter(Boolean)
+      );
+      if (activeSet.size > 0) applyActiveTasksSnapshotOnScreen(activeTasks);
+      const stale = state.messages.filter((m) => m.role === "pc" && m.status === "working" && !activeSet.has(m.reqId));
       if (stale.length === 0) return false;
       let changed = false;
       const now = Date.now();
@@ -3246,7 +3330,7 @@
       }
       if (pend && pend.kind === "history_list" && pkt.data && Array.isArray(pkt.data.items)) {
         state.remoteHistory = pkt.data.items;
-        reconcileStaleWorkingOnScreen(pkt.data.items);
+        reconcileStaleWorkingOnScreen(pkt.data.items, pkt.data.active_tasks || []);
         renderHistorySidebar();
         showToast(t("tip.syncedCount").replace("{n}", String(pkt.data.items.length)), 1800, "ok");
 
@@ -3304,7 +3388,11 @@
     }
 
     async function requestScreenFile(fileId, opts = {}) {
-      const reqId = await sendReadOnlyScreenRequest("history_fetch_file", { file_id: fileId });
+      const payload = { file_id: fileId };
+      if (Array.isArray(opts.chunkIndices) && opts.chunkIndices.length > 0) {
+        payload.chunk_indices = opts.chunkIndices;
+      }
+      const reqId = await sendReadOnlyScreenRequest("history_fetch_file", payload);
       if (reqId) {
         state.pendingReqs.set(reqId, {
           kind: "fetch_file",

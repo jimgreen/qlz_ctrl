@@ -557,10 +557,17 @@ class AntigravitySessionRunner:
             if arguments_json and str(arguments_json).strip():
                 try:
                     raw = json.loads(arguments_json) if isinstance(arguments_json, str) else arguments_json
-                    if isinstance(raw, dict):
-                        parsed_args = raw
-                except Exception:
-                    parsed_args = {}
+                except Exception as exc:
+                    return {
+                        "error": f"arguments_json 解析失败（须为合法 JSON 对象字符串）: {exc}",
+                        "received": str(arguments_json)[:300],
+                    }
+                if not isinstance(raw, dict):
+                    return {
+                        "error": f"arguments_json 须为 JSON 对象（dict），实际为 {type(raw).__name__}",
+                        "received": str(arguments_json)[:300],
+                    }
+                parsed_args = raw
             return wrap(
                 bridge.invoke_hub_tool(
                     "hub_call_tool",
@@ -570,6 +577,35 @@ class AntigravitySessionRunner:
                         "arguments": parsed_args,
                         "confirm_high_risk": confirm_high_risk,
                     },
+                )
+            )
+
+        def hub_list_resources(service: Optional[str] = None) -> Dict[str, Any]:
+            """列出下游 MCP 模块暴露的只读 Resources 清单。"""
+            return wrap(bridge.invoke_hub_tool("hub_list_resources", {"service": service}))
+
+        def hub_read_resource(service: str, uri: str) -> Dict[str, Any]:
+            """读取指定下游 MCP 模块的 Resource 内容。"""
+            return wrap(bridge.invoke_hub_tool("hub_read_resource", {"service": service, "uri": uri}))
+
+        def hub_list_prompts(service: Optional[str] = None) -> Dict[str, Any]:
+            """列出下游 MCP 模块暴露的标准 Prompts 模板清单。"""
+            return wrap(bridge.invoke_hub_tool("hub_list_prompts", {"service": service}))
+
+        def hub_get_prompt(service: str, name: str, arguments_json: str = "{}") -> Dict[str, Any]:
+            """获取指定下游 MCP 模块的 Prompt 模板内容。"""
+            parsed_args: Dict[str, Any] = {}
+            if arguments_json and str(arguments_json).strip():
+                try:
+                    raw = json.loads(arguments_json) if isinstance(arguments_json, str) else arguments_json
+                    if isinstance(raw, dict):
+                        parsed_args = raw
+                except Exception as exc:
+                    return {"error": f"arguments_json 解析失败: {exc}"}
+            return wrap(
+                bridge.invoke_hub_tool(
+                    "hub_get_prompt",
+                    {"service": service, "name": name, "arguments": parsed_args},
                 )
             )
 
@@ -602,6 +638,10 @@ class AntigravitySessionRunner:
             hub_health_check,
             hub_discover_tools,
             hub_call_tool,
+            hub_list_resources,
+            hub_read_resource,
+            hub_list_prompts,
+            hub_get_prompt,
             get_station_overview,
             list_databases,
             describe_database,
@@ -629,7 +669,6 @@ class AntigravitySessionRunner:
             BuiltinTools.ASK_QUESTION,
             BuiltinTools.SCHEDULE,
             BuiltinTools.INVOKE_SUBAGENT,
-            BuiltinTools.START_SUBAGENT,
             BuiltinTools.RUN_WORKFLOW,
         ]
         # 默认禁用任意终端执行，保证远程安全；仍保留文件创建/编辑/查阅及全部 MCP 能力
@@ -1375,6 +1414,10 @@ class DeepSeekHarnessSessionRunner:
             self._force_close_harness()
 
 
+_SHARED_HUB_LOCK = threading.Lock()
+_SHARED_HUB_REGISTRIES: Dict[Tuple[str, str], Tuple[Any, Dict[str, Any]]] = {}
+
+
 class QinlingMCPBridge:
     """进程内直连 d:/qinling/mcp 的轻量桥接器，支持免 LLM 指令、按会话隔离的多轮上下文及 DeepSeek Harness / Antigravity 双引擎 2 选 1 编排。"""
 
@@ -1536,26 +1579,35 @@ class QinlingMCPBridge:
             mcp_dir_str = str(self.mcp_dir.resolve())
             if not self.mcp_dir.exists():
                 raise FileNotFoundError(f"未找到本机 MCP 目录: {mcp_dir_str}")
-            if mcp_dir_str not in sys.path:
-                sys.path.insert(0, mcp_dir_str)
+            cfg_key = (mcp_dir_str, str(self.mcp_config_path or ""))
+            with _SHARED_HUB_LOCK:
+                cached = _SHARED_HUB_REGISTRIES.get(cfg_key)
+                if cached is not None:
+                    self._registry, self._local_store = cached
+                    return
 
-            import config as mcp_config  # type: ignore
-            import hub as mcp_hub  # type: ignore
-            import local_store as mcp_local_store  # type: ignore
+                if mcp_dir_str not in sys.path:
+                    sys.path.insert(0, mcp_dir_str)
 
-            cfg_path = self.mcp_config_path or None
-            hub_cfg = mcp_config.load_hub_config(cfg_path)
-            # 按当前客户端会话独立覆写 allow_control，避免通过 os.environ 影响其他客户端
-            hub_cfg = dataclasses.replace(hub_cfg, allow_control=self.allow_control)
-            self._registry = mcp_hub.MCPHubRegistry(hub_cfg)
-            self._local_store = {
-                "get_station_overview": mcp_local_store.get_station_overview_data,
-                "list_databases": mcp_local_store.discover_sqlite_files,
-                "describe_database": mcp_local_store.describe_database_schema,
-                "query_database": mcp_local_store.query_readonly_database,
-                "get_model_summary": mcp_local_store.get_model_summary_data,
-                "list_analysis_files": mcp_local_store.list_analysis_files_data,
-            }
+                import config as mcp_config  # type: ignore
+                import hub as mcp_hub  # type: ignore
+                import local_store as mcp_local_store  # type: ignore
+
+                cfg_path = self.mcp_config_path or None
+                hub_cfg = mcp_config.load_hub_config(cfg_path)
+                # 进程内共享底层连接池与工具目录缓存，具体控机门禁由各客户端调用时通过 allow_control_override 隔离
+                registry = mcp_hub.MCPHubRegistry(hub_cfg)
+                local_store = {
+                    "get_station_overview": mcp_local_store.get_station_overview_data,
+                    "list_databases": mcp_local_store.discover_sqlite_files,
+                    "describe_database": mcp_local_store.describe_database_schema,
+                    "query_database": mcp_local_store.query_readonly_database,
+                    "get_model_summary": mcp_local_store.get_model_summary_data,
+                    "list_analysis_files": mcp_local_store.list_analysis_files_data,
+                }
+                _SHARED_HUB_REGISTRIES[cfg_key] = (registry, local_store)
+                self._registry = registry
+                self._local_store = local_store
         except Exception as exc:
             self._load_error = f"加载本机 MCP 网关失败: {exc}"
             raise RuntimeError(self._load_error) from exc
@@ -1568,24 +1620,30 @@ class QinlingMCPBridge:
     # ==================== 直接 MCP 原子调用封装 ====================
 
     def invoke_hub_tool(self, name: str, args: Optional[Dict[str, Any]] = None) -> Any:
-        """统一调用本机 MCP 联邦网关暴露的工具函数。"""
+        """统一调用本机 MCP 联邦网关暴露的 14 个工具函数（按客户端会话独立控制 allow_control 门禁）。"""
         self._ensure_loaded()
         params = args or {}
 
         if name == "hub_list_services":
             return {
-                "allow_control": self._registry.config.allow_control,
+                "allow_control": self.allow_control,
                 "workspace_dir": str(self._registry.config.workspace_dir),
                 "service_count": len(self._registry.config.services),
                 "services": self._registry.list_services(),
                 "fes_health_endpoints": dict(self._registry.config.fes_health_endpoints),
             }
         if name == "hub_health_check":
-            return self._registry.health_check(
+            res = self._registry.health_check(
                 services=params.get("services"),
                 timeout=max(0.5, min(float(params.get("timeout", 4.0)), 30.0)),
                 include_fes=bool(params.get("include_fes", True)),
             )
+            if isinstance(res, dict):
+                res = dict(res)
+                res["allow_control"] = self.allow_control
+                if hasattr(self._registry, "get_service_metrics"):
+                    res["metrics"] = self._registry.get_service_metrics()
+            return res
         if name == "hub_discover_tools":
             return self._registry.discover_tools(
                 service=params.get("service"),
@@ -1596,11 +1654,30 @@ class QinlingMCPBridge:
                 limit=int(params.get("limit", 60)),
             )
         if name == "hub_call_tool":
-            return self._registry.call_tool(
+            call_kwargs: Dict[str, Any] = {
+                "service": str(params["service"]),
+                "tool_name": str(params["tool_name"]),
+                "arguments": params.get("arguments") or {},
+                "confirm_high_risk": bool(params.get("confirm_high_risk", False)),
+            }
+            try:
+                return self._registry.call_tool(**call_kwargs, allow_control_override=self.allow_control)
+            except TypeError:
+                return self._registry.call_tool(**call_kwargs)
+        if name == "hub_list_resources":
+            return self._registry.list_resources(service=params.get("service"))
+        if name == "hub_read_resource":
+            return self._registry.read_resource(
                 service=str(params["service"]),
-                tool_name=str(params["tool_name"]),
+                uri=str(params["uri"]),
+            )
+        if name == "hub_list_prompts":
+            return self._registry.list_prompts(service=params.get("service"))
+        if name == "hub_get_prompt":
+            return self._registry.get_prompt(
+                service=str(params["service"]),
+                name=str(params["name"]),
                 arguments=params.get("arguments") or {},
-                confirm_high_risk=bool(params.get("confirm_high_risk", False)),
             )
         if name == "get_station_overview":
             return self._local_store["get_station_overview"](self.workspace_dir)
@@ -1855,31 +1932,42 @@ class QinlingMCPBridge:
         res = self.invoke_hub_tool("hub_health_check", {"services": targets, "timeout": 4.0, "include_fes": True})
         report_step("rendering", "巡检完成，正在汇总健康报告...", 75)
 
-        svc_items = res.get("services", [])
+        svc_items = res.get("mcp_services") or res.get("services") or []
         if isinstance(svc_items, dict):
             svc_list = [{"name": k, **(v if isinstance(v, dict) else {"status": v})} for k, v in svc_items.items()]
         else:
             svc_list = svc_items
+        metrics_map = res.get("metrics") if isinstance(res.get("metrics"), dict) else {}
 
-        online_cnt = sum(1 for s in svc_list if s.get("healthy") or s.get("ok") or s.get("status") == "online")
+        online_cnt = sum(1 for s in svc_list if s.get("online") or s.get("healthy") or s.get("ok") or s.get("status") == "online")
         total_cnt = len(svc_list)
 
         rows: List[List[str]] = []
         for s in svc_list:
-            ok = bool(s.get("healthy") or s.get("ok") or s.get("status") == "online")
+            svc_name = str(s.get("service") or s.get("name") or "")
+            ok = bool(s.get("online") or s.get("healthy") or s.get("ok") or s.get("status") == "online")
             latency = s.get("latency_ms")
+            m_info = metrics_map.get(svc_name) if isinstance(metrics_map, dict) else None
+            obs_str = "—"
+            if isinstance(m_info, dict) and int(m_info.get("calls", 0)) > 0:
+                obs_str = f"{m_info['calls']}次 / 均{m_info.get('avg_latency_ms', 0)}ms"
+                if m_info.get("errors"):
+                    obs_str += f" (错{m_info['errors']})"
+                if m_info.get("circuit_open"):
+                    obs_str += " [熔断]"
             rows.append([
-                str(s.get("service") or s.get("name") or ""),
+                svc_name,
                 "在线" if ok else "离线",
                 f"{latency} ms" if latency is not None else "—",
                 str(s.get("tool_count", "—")),
+                obs_str,
                 str(s.get("error") or s.get("url") or "正常")[:80],
             ])
 
         sections = [
             ReportSection(
                 heading="MCP 业务模块健康状态",
-                table_headers=["模块", "状态", "延迟", "工具数", "端点/异常信息"],
+                table_headers=["模块", "状态", "延迟", "工具数", "调用观测", "端点/异常信息"],
                 table_rows=rows,
             )
         ]
@@ -1893,7 +1981,7 @@ class QinlingMCPBridge:
             fes_rows = [
                 [
                     str(f.get("name", "")),
-                    "在线" if (f.get("healthy") or f.get("ok")) else "离线",
+                    "在线" if (f.get("online") or f.get("healthy") or f.get("ok")) else "离线",
                     str(f.get("status_code", "—")),
                     str(f.get("url") or f.get("error") or "")[:80],
                 ]

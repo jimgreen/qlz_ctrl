@@ -1306,6 +1306,180 @@ class TestRemoteControlProto(unittest.TestCase):
             res = subprocess.run(["node", str(probe_file)], capture_output=True, text=True, check=True)
             self.assertEqual(res.stdout.strip(), compute_screen_secret("demo-master-secret", "mob-12345678"))
 
+    def test_session_idle_reap_monotonic_seq_and_active_snapshots(self) -> None:
+        """验证闲置会话子进程回收、单调 seq 零碰撞与运行中任务快照完整返回。"""
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = {
+                "device_id": "pc01",
+                "topic_prefix": "ctrl",
+                "app_secret": "sec-idle",
+                "max_skew_sec": 60,
+                "per_client_concurrency": 2,
+                "clients": {},
+                "mcp": {"mcp_dir": "d:/qinling/mcp", "config_path": "", "allow_control": False},
+                "llm": {"enabled": False},
+            }
+            mgr = ClientSessionManager(cfg, Path(tmp) / "reports")
+            s_idle = mgr.get_or_create("mob_idle")
+            s_busy = mgr.get_or_create("mob_busy")
+
+            # 单调递增 seq 与运行中快照
+            s_busy.register_cancel("req_live")
+            s_busy.start_active_task("req_live", prompt="执行日前优化", engine="deepseek", output_format="html")
+            seqs = [s_busy.next_seq("req_live") for _ in range(5)]
+            self.assertEqual(seqs, [1, 2, 3, 4, 5])
+            s_busy.append_active_log("req_live", "08:00:01 [30%] 正在查询风电预测", 30)
+            snaps = s_busy.get_active_snapshots()
+            self.assertEqual(len(snaps), 1)
+            self.assertEqual(snaps[0]["req_id"], "req_live")
+            self.assertEqual(snaps[0]["percent"], 30)
+            self.assertEqual(len(snaps[0]["logs"]), 1)
+
+            # 模拟 s_idle 空闲超时、s_busy 仍有活跃任务不被回收
+            s_busy.try_acquire()
+            s_idle.last_active_ts = time.time() - 7200
+            closed_flags: list[str] = []
+            s_idle.mcp_bridge.close = lambda: closed_flags.append("idle_closed")  # type: ignore[method-assign]
+            reaped = mgr.reap_idle_sessions(idle_sec=1800, max_sessions=16)
+            self.assertEqual(reaped, 1)
+            self.assertEqual(closed_flags, ["idle_closed"])
+            self.assertEqual(mgr.stats()["session_count"], 1)
+            s_busy.release()
+            s_busy.unregister_cancel("req_live")
+            self.assertEqual(s_busy.get_active_snapshots(), [])
+
+    def test_gzip_file_chunks_missing_retransmit_and_history_prune(self) -> None:
+        """验证大 HTML 报告 gzip 压缩传输、缺片精准补传与 SQLite WAL 自动配额清理。"""
+        import base64
+        import gzip
+        import hashlib
+        from pc_agent import RemoteControlAgent
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # 1) 验证 TaskHistoryStore 配额自动清理最旧记录与文件
+            store = TaskHistoryStore(tmp_path / "hist.db", max_tasks_per_client=20)
+            rpt_dir = tmp_path / "reports"
+            rpt_dir.mkdir(parents=True, exist_ok=True)
+            first_file = rpt_dir / "old_0.html"
+            for i in range(23):
+                fp = rpt_dir / f"old_{i}.html"
+                fp.write_text(f"<html><body>report {i}</body></html>", encoding="utf-8")
+                store.save_task(
+                    req_id=f"r_{i:02d}",
+                    client_id="mob_prune",
+                    user_text=f"q {i}",
+                    output_format="html",
+                    status="ok",
+                    reply_text=f"ans {i}",
+                    progress_logs=[],
+                    file_meta={
+                        "file_id": f"fid_{i}",
+                        "filename": fp.name,
+                        "path": str(fp),
+                        "mime": "text/html",
+                        "size": fp.stat().st_size,
+                        "sha256": hashlib.sha256(fp.read_bytes()).hexdigest(),
+                    },
+                )
+            remaining = store.list_tasks(client_id="mob_prune", limit=50)
+            self.assertEqual(len(remaining), 20)
+            self.assertFalse(first_file.exists())
+
+            # 2) 验证 >16KB HTML 自动 gzip 压缩及按 chunk_indices 精准补传
+            big_html = ("<!doctype html><html><body>" + ("<div>秦岭站微电网调度数据行</div>\n" * 2000) + "</body></html>").encode("utf-8")
+            big_path = rpt_dir / "big_dashboard.html"
+            big_path.write_bytes(big_html)
+            raw_sha = hashlib.sha256(big_html).hexdigest()
+
+            published: list[tuple[str, dict]] = []
+
+            class DummyInfo:
+                def wait_for_publish(self, timeout: float = 5.0) -> None:
+                    return None
+
+            agent = RemoteControlAgent.__new__(RemoteControlAgent)
+            agent.cfg = {"max_file_mb": 5.0}
+            agent._publish_json = lambda topic, obj, qos=1, retain=False: (published.append((topic, obj)), DummyInfo())[1]  # type: ignore[method-assign]
+            agent._emit_progress = lambda *a, **kw: None  # type: ignore[method-assign]
+
+            sess_cfg = {
+                "device_id": "pc01",
+                "topic_prefix": "ctrl",
+                "app_secret": "sec-gz",
+                "max_skew_sec": 60,
+                "per_client_concurrency": 2,
+                "clients": {},
+                "mcp": {"mcp_dir": "d:/qinling/mcp", "config_path": "", "allow_control": False},
+                "llm": {"enabled": False},
+            }
+            sess = ClientSessionManager(sess_cfg, rpt_dir).get_or_create("mob_gz")
+            sess.register_cancel("req_gz")
+            file_meta = {
+                "file_id": "fid_big",
+                "filename": "big_dashboard.html",
+                "path": str(big_path),
+                "format": "html",
+                "mime": "text/html; charset=utf-8",
+                "size": len(big_html),
+                "sha256": raw_sha,
+            }
+            agent._send_file_chunks(sess, "req_gz", file_meta, emit_transfer_progress=False)
+            self.assertGreaterEqual(len(published), 1)
+            self.assertEqual(published[0][1]["encoding"], "gzip")
+            self.assertLess(published[0][1]["wire_size"], len(big_html) // 3)
+            # 拼装 gzip 字节解压后 SHA-256 必须与原始 HTML 完全一致
+            wire_bytes = b"".join(base64.b64decode(item[1]["data_b64"]) for item in published)
+            restored = gzip.decompress(wire_bytes)
+            self.assertEqual(hashlib.sha256(restored).hexdigest(), raw_sha)
+
+            # 精准补传指定分片（chunk_indices=[0]）
+            published.clear()
+            agent._send_file_chunks(sess, "req_gz", file_meta, emit_transfer_progress=False, chunk_indices=[0])
+            self.assertEqual(len(published), 1)
+            self.assertEqual(published[0][1]["chunk_idx"], 0)
+
+    def test_mcp_shared_registry_14_tools_and_circuit_breaker(self) -> None:
+        """验证双引擎 14 工具对齐、非法 JSON 入参显式报错、进程内共享 MCP 注册表与离线熔断器。"""
+        from mcp_bridge import AntigravitySessionRunner, QinlingMCPBridge
+
+        with tempfile.TemporaryDirectory() as tmp:
+            b1 = QinlingMCPBridge(mcp_dir="d:/qinling/mcp", allow_control=False, client_id="c1", artifact_dir=Path(tmp))
+            b2 = QinlingMCPBridge(mcp_dir="d:/qinling/mcp", allow_control=True, client_id="c2", artifact_dir=Path(tmp))
+
+            # Antigravity 原生工具应完整暴露 14 个工具，且非法 JSON 返回错误而非静默空字典
+            runner = AntigravitySessionRunner(bridge=b1, client_id="c1", artifact_dir=Path(tmp), sessions_dir=Path(tmp) / "s")
+            tools = runner._build_native_tools()
+            tool_names = {fn.__name__ for fn in tools}
+            self.assertEqual(len(tools), 14)
+            for req_tool in ("hub_list_resources", "hub_read_resource", "hub_list_prompts", "hub_get_prompt"):
+                self.assertIn(req_tool, tool_names)
+            hub_call_fn = next(fn for fn in tools if fn.__name__ == "hub_call_tool")
+            bad_res = hub_call_fn("scada", "get_point", "{bad json")
+            self.assertIn("error", bad_res)
+
+            # 若本机存在 d:\qinling\mcp，则进一步验证共享底层注册表与离线熔断器
+            if Path(r"d:\qinling\mcp").exists():
+                b1._ensure_loaded()
+                b2._ensure_loaded()
+                self.assertIs(b1._registry, b2._registry)
+                self.assertFalse(b1.invoke_hub_tool("hub_list_services")["allow_control"])
+                self.assertTrue(b2.invoke_hub_tool("hub_list_services")["allow_control"])
+
+                # 验证熔断器连续失败 2 次后触发快速失败
+                reg = b1._registry
+                reg._record_failure("scada", "conn refused", 5.0)
+                reg._record_failure("scada", "conn refused", 5.0)
+                metrics = reg.get_service_metrics("scada")["scada"]
+                self.assertTrue(metrics["circuit_open"])
+                with self.assertRaises(Exception) as ctx:
+                    reg._check_circuit_open("scada")
+                self.assertIn("熔断", str(ctx.exception))
+                # 清理测试注入的熔断状态，避免影响同进程后续测试
+                reg._record_success("scada", 1.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
