@@ -3531,21 +3531,40 @@
         }
       });
       client.on("error", (err) => showToast(err.message || String(err), 3600, "danger"));
-      client.on("message", (topic, buf) => {
-        let parsed = null;
-        try { parsed = JSON.parse(buf.toString("utf-8")); } catch { return; }
-        if (topic === tp.status) {
-          state.pcState = parsed.state === "online" ? "online" : "offline";
-          state.pcHost = parsed.hostname || "";
-          renderStatusStrip();
-          return;
+      let msgOrderChain = Promise.resolve();
+      const utf8Decoder = new TextDecoder("utf-8");
+
+      async function decodeMqttJsonPayload(buf) {
+        try {
+          const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+          if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+            const plain = await gunzipUint8Array(bytes);
+            return JSON.parse(utf8Decoder.decode(plain));
+          }
+          const text = typeof buf.toString === "function" ? buf.toString("utf-8") : utf8Decoder.decode(bytes);
+          return JSON.parse(text);
+        } catch {
+          return null;
         }
-        if (topic === tp.progress) { handleProgressPacket(parsed); return; }
-        if (topic === tp.file) { handleFileChunkPacket(parsed, false); return; }
-        if (topic === tp.resp) { handleBroadcastResp(parsed); return; }
-        if (topic === tp.screenSync) { handleScreenSyncPacket(parsed); return; }
-        if (topic === tp.screenFile) { handleFileChunkPacket(parsed, true); return; }
-        if (topic === tp.screenResp) { handlePrivateScreenResp(parsed); return; }
+      }
+
+      client.on("message", (topic, buf) => {
+        msgOrderChain = msgOrderChain.then(async () => {
+          const parsed = await decodeMqttJsonPayload(buf);
+          if (!parsed || typeof parsed !== "object") return;
+          if (topic === tp.status) {
+            state.pcState = parsed.state === "online" ? "online" : "offline";
+            state.pcHost = parsed.hostname || "";
+            renderStatusStrip();
+            return;
+          }
+          if (topic === tp.progress) { handleProgressPacket(parsed); return; }
+          if (topic === tp.file) { await handleFileChunkPacket(parsed, false); return; }
+          if (topic === tp.resp) { await handleBroadcastResp(parsed); return; }
+          if (topic === tp.screenSync) { await handleScreenSyncPacket(parsed); return; }
+          if (topic === tp.screenFile) { await handleFileChunkPacket(parsed, true); return; }
+          if (topic === tp.screenResp) { await handlePrivateScreenResp(parsed); return; }
+        }).catch(() => {});
       });
     }
 

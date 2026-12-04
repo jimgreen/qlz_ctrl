@@ -1402,7 +1402,7 @@ class TestRemoteControlProto(unittest.TestCase):
 
             agent = RemoteControlAgent.__new__(RemoteControlAgent)
             agent.cfg = {"max_file_mb": 5.0}
-            agent._publish_json = lambda topic, obj, qos=1, retain=False: (published.append((topic, obj)), DummyInfo())[1]  # type: ignore[method-assign]
+            agent._publish_json = lambda topic, obj, qos=1, retain=False, **_kw: (published.append((topic, obj)), DummyInfo())[1]  # type: ignore[method-assign]
             agent._emit_progress = lambda *a, **kw: None  # type: ignore[method-assign]
 
             sess_cfg = {
@@ -1599,6 +1599,65 @@ class TestRemoteControlProto(unittest.TestCase):
             self.assertEqual(detail_ok["reply_text"], long_reply)
             self.assertEqual(len(detail_ok["progress_logs"]), 2)
             self.assertIsNone(store.get_task_detail("req_long_1", client_id="mob_other"))
+
+    def test_binary_gzip_mqtt_json_frame_and_4kb_threshold(self) -> None:
+        """验证 >=2KB 下行 JSON 自动采用 MQTT 原生二进制 gzip 帧（零 Base64 膨胀）及 4KB HTML 压缩阈值。"""
+        import gzip
+        import hashlib
+        import json
+        import threading
+        from collections import OrderedDict
+        from pc_agent import RemoteControlAgent
+
+        published: list[tuple[str, bytes, int, bool]] = []
+
+        class DummyClient:
+            def publish(self, topic: str, payload: bytes, qos: int = 1, retain: bool = False):
+                published.append((topic, payload, qos, retain))
+                return None
+
+        agent = RemoteControlAgent.__new__(RemoteControlAgent)
+        agent.client = DummyClient()
+        agent.cfg = {"max_file_mb": 5.0}
+        agent._chunk_cache_lock = threading.Lock()
+        agent._chunk_cache = OrderedDict()
+
+        # 1) 大 JSON（>2KB）非保留消息 -> 原生二进制 gzip 帧（魔数 0x1f 0x8b）
+        big_resp = {"req_id": "r1", "code": 0, "data": {"reply": "秦岭站新能源调度优化深度分析报告表格数据。" * 200}}
+        raw_len = len(json.dumps(big_resp, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        agent._publish_json("ctrl/pc01/resp/m1", big_resp, qos=1, retain=False)
+        wire = published[-1][1]
+        self.assertIsInstance(wire, (bytes, bytearray))
+        self.assertEqual(wire[:2], b"\x1f\x8b")
+        self.assertLess(len(wire), raw_len // 3)
+        self.assertEqual(json.loads(gzip.decompress(wire).decode("utf-8")), big_resp)
+
+        # 2) retain=True 保留状态或小 JSON -> 保持明文 UTF-8 JSON
+        agent._publish_json("ctrl/pc01/status", big_resp, qos=1, retain=True)
+        self.assertNotEqual(published[-1][1][:2], b"\x1f\x8b")
+        agent._publish_json("ctrl/pc01/resp/m1", {"ok": True}, qos=1, retain=False)
+        self.assertNotEqual(published[-1][1][:2], b"\x1f\x8b")
+
+        # 3) 中小型 HTML（约 6KB，>=4KB 新阈值）触发文件 gzip 压缩
+        with tempfile.TemporaryDirectory() as tmp:
+            med_html = ("<html><body>" + ("<div>秦岭站微电网测点汇总行</div>\n" * 160) + "</body></html>").encode("utf-8")
+            self.assertGreater(len(med_html), 4096)
+            self.assertLess(len(med_html), 16384)
+            fp = Path(tmp) / "med.html"
+            fp.write_bytes(med_html)
+            prep = agent._get_prepared_file_chunks(
+                {
+                    "file_id": "fid_med",
+                    "filename": "med.html",
+                    "path": str(fp),
+                    "format": "html",
+                    "mime": "text/html",
+                    "size": len(med_html),
+                    "sha256": hashlib.sha256(med_html).hexdigest(),
+                }
+            )
+            self.assertEqual(prep["encoding"], "gzip")
+            self.assertLess(prep["wire_size"], len(med_html) // 3)
 
 
 if __name__ == "__main__":

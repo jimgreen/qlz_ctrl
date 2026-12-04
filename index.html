@@ -5678,10 +5678,28 @@
         showToast(err.message || String(err), 4000);
       });
 
+      // 统一解包：自动识别 MQTT 原生二进制 gzip 帧（魔数 0x1f 0x8b）并按到达顺序串行分发，100% 兼容明文 JSON
+      let msgOrderChain = Promise.resolve();
+      const utf8Decoder = new TextDecoder("utf-8");
+
+      async function decodeMqttJsonPayload(buf) {
+        try {
+          const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+          if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+            const plain = await gunzipUint8Array(bytes);
+            return JSON.parse(utf8Decoder.decode(plain));
+          }
+          const text = typeof buf.toString === "function" ? buf.toString("utf-8") : utf8Decoder.decode(bytes);
+          return JSON.parse(text);
+        } catch {
+          return null;
+        }
+      }
+
       client.on("message", (topic, buf) => {
-        const text = buf.toString("utf-8");
-        let parsed = null;
-        try { parsed = JSON.parse(text); } catch { return; }
+        const dispatchOne = async () => {
+          const parsed = await decodeMqttJsonPayload(buf);
+          if (!parsed || typeof parsed !== "object") return;
 
         if (topic === tp.presence) {
           if (
@@ -5728,12 +5746,14 @@
           return;
         }
         if (topic === tp.file) {
-          handleFileChunkPacket(parsed);
+          await handleFileChunkPacket(parsed);
           return;
         }
         if (topic === tp.resp) {
-          handleRespPacket(parsed);
+          await handleRespPacket(parsed);
         }
+        };
+        msgOrderChain = msgOrderChain.then(dispatchOne).catch(() => {});
       });
     }
 

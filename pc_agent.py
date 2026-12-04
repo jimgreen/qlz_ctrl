@@ -62,7 +62,8 @@ LOGGER = logging.getLogger("pc_agent")
 
 START_MONO = time.monotonic()
 CHUNK_RAW_BYTES = 48 * 1024  # 每片 48KB 原始字节，Base64 后约 64KB
-GZIP_MIN_BYTES = 16 * 1024  # 超过 16KB 的文本类报告自动启用 gzip 压缩传输
+GZIP_MIN_BYTES = 4 * 1024  # 超过 4KB 的文本/网页报告自动启用 gzip 压缩传输
+JSON_GZIP_MIN_BYTES = 2 * 1024  # 超过 2KB 的下行 JSON 报文自动封装为 MQTT 原生二进制 gzip 帧
 GZIP_COMPRESSIBLE_EXTS = frozenset({"html", "htm", "txt", "md", "json", "csv", "svg", "xml"})
 CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 SCREEN_ALLOWED_ACTIONS = frozenset({"history_list", "history_fetch_file", "history_get_item"})
@@ -1068,8 +1069,21 @@ class RemoteControlAgent:
         self.client.on_disconnect = self._on_disconnect
         self.client.on_message = self._on_message
 
-    def _publish_json(self, topic: str, obj: Dict[str, Any], qos: int = 1, retain: bool = False) -> Any:
-        payload = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+    def _publish_json(
+        self,
+        topic: str,
+        obj: Dict[str, Any],
+        qos: int = 1,
+        retain: bool = False,
+        compress: bool = True,
+    ) -> Any:
+        raw_bytes = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        payload: Any = raw_bytes
+        # 对 >= 2KB 的非保留下行 JSON（resp / history_list / history_get_item 等）启用原生二进制 gzip 帧（零 Base64 膨胀）
+        if compress and not retain and len(raw_bytes) >= JSON_GZIP_MIN_BYTES:
+            gz_bytes = gzip.compress(raw_bytes, compresslevel=6)
+            if len(gz_bytes) < int(len(raw_bytes) * 0.82):
+                payload = gz_bytes
         return self.client.publish(topic, payload=payload, qos=qos, retain=retain)
 
     def _available_engines(self) -> List[str]:
@@ -1287,6 +1301,7 @@ class RemoteControlAgent:
                 },
                 qos=1,
                 retain=False,
+                compress=(encoding != "gzip"),
             )
             try:
                 info.wait_for_publish(timeout=5.0)
