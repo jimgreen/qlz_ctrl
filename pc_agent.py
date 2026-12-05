@@ -735,14 +735,25 @@ class ClientSessionManager:
         *,
         idle_sec: float = 3600.0,
         runner_idle_sec: float = 300.0,
+        warm_runners: int = 6,
+        warm_runner_idle_sec: float = 1800.0,
         max_sessions: int = 64,
     ) -> int:
-        """两级回收：先释放短时间无对话会话的重引擎子进程（保会话与内存），再淘汰超长闲置/超限会话。"""
+        """热池保活 + 两级回收：最近活跃的前 warm_runners 个会话保留 30 分钟免反复冷启，超量闲置 5 分钟收子进程，超长闲置/超限淘汰会话。"""
         now = time.time()
         to_release_runner: List[ClientSession] = []
         to_evict: List[ClientSession] = []
         evicted = 0
         with self._lock:
+            # 按最近 LLM 活跃时间排序，确定处于热池保活内的前 warm_runners 个会话
+            alive_runners = [
+                (float(s.last_llm_active_ts), cid)
+                for cid, s in self._sessions.items()
+                if not s.runner_released
+            ]
+            alive_runners.sort(key=lambda item: item[0], reverse=True)
+            warm_set = {cid for _, cid in alive_runners[: max(0, int(warm_runners))]}
+
             idle_candidates: List[Tuple[float, str, ClientSession]] = []
             for cid, sess in list(self._sessions.items()):
                 if sess.active_tasks > 0:
@@ -753,9 +764,10 @@ class ClientSessionManager:
                     self._sessions.pop(cid, None)
                     evicted += 1
                     continue
-                # 短闲置（默认 5 分钟）仅关闭占内存的 dsh/server.py 子进程，保留会话与上下文记忆
+                # 热池内会话享有 30 分钟保活（避免高频操作员反复吃 20~35s 冷启动）；超出热池则 5 分钟短回收控内存
                 llm_idle_for = now - float(sess.last_llm_active_ts)
-                if llm_idle_for >= runner_idle_sec and not sess.runner_released:
+                eff_runner_ttl = max(runner_idle_sec, warm_runner_idle_sec) if cid in warm_set else runner_idle_sec
+                if llm_idle_for >= eff_runner_ttl and not sess.runner_released:
                     to_release_runner.append(sess)
                 idle_candidates.append((sess.last_active_ts, cid, sess))
             # 超出最大会话容量时按 LRU 淘汰最久未活跃的空闲会话
@@ -925,6 +937,9 @@ def load_config(
         "max_sessions": max(16, int(pick("max_sessions", "MQTT_MAX_SESSIONS", 64))),
         "session_idle_sec": max(120, int(pick("session_idle_sec", "MQTT_SESSION_IDLE_SEC", 3600))),
         "runner_idle_sec": max(60, int(pick("runner_idle_sec", "MQTT_RUNNER_IDLE_SEC", 300))),
+        "warm_runners": max(0, int(pick("warm_runners", "MQTT_WARM_RUNNERS", 6))),
+        "warm_runner_idle_sec": max(300, int(pick("warm_runner_idle_sec", "MQTT_WARM_RUNNER_IDLE_SEC", 1800))),
+        "warmup_recent_client": str(pick("warmup_recent_client", "MQTT_WARMUP_RECENT", "true")).lower() not in {"0", "false", "no"},
         "max_history_per_client": max(20, int(pick("max_history_per_client", "MQTT_MAX_HISTORY_PER_CLIENT", 300))),
         "heartbeat_sec": max(15, int(pick("heartbeat_sec", "MQTT_HEARTBEAT_SEC", 45))),
         "mqtt_max_inflight": max(20, int(pick("mqtt_max_inflight", "MQTT_MAX_INFLIGHT", 200))),
@@ -1862,16 +1877,20 @@ class RemoteControlAgent:
         )
 
     def _housekeeping_loop(self) -> None:
-        """后台轻维护线程：定时发布在线心跳与两级回收闲置子进程/会话。"""
+        """后台轻维护线程：定时发布在线心跳与热池保活/两级回收闲置子进程。"""
         hb_sec = max(15.0, float(self.cfg.get("heartbeat_sec", 45)))
         idle_sec = max(120.0, float(self.cfg.get("session_idle_sec", 3600)))
         runner_idle_sec = max(60.0, float(self.cfg.get("runner_idle_sec", 300)))
+        warm_runners = max(0, int(self.cfg.get("warm_runners", 6)))
+        warm_runner_idle_sec = max(runner_idle_sec, float(self.cfg.get("warm_runner_idle_sec", 1800)))
         max_sessions = max(16, int(self.cfg.get("max_sessions", 64)))
         while not self._stop_event.wait(hb_sec):
             try:
                 self.sessions.reap_idle_sessions(
                     idle_sec=idle_sec,
                     runner_idle_sec=runner_idle_sec,
+                    warm_runners=warm_runners,
+                    warm_runner_idle_sec=warm_runner_idle_sec,
                     max_sessions=max_sessions,
                 )
             except Exception as exc:
@@ -1881,6 +1900,25 @@ class RemoteControlAgent:
                     self._publish_status("online", "heartbeat")
                 except Exception:
                     pass
+
+    def _warmup_recent_session_async(self) -> None:
+        """启动后后台静默预热最近活跃的 1 个主客户端引擎，消除首问 20~35s 冷启动等待。"""
+        if self._stopping or not self._llm_ready() or not self.cfg.get("warmup_recent_client", True):
+            return
+        try:
+            recent = self.history.list_tasks(limit=1, summary_only=True)
+            if not recent:
+                return
+            cid = sanitize_client_id(recent[0].get("client_id"))
+            if not cid or cid == "default":
+                return
+            t0 = time.perf_counter()
+            sess = self.sessions.get_or_create(cid)
+            if sess.mcp_bridge.warmup_default_engine():
+                sess.mark_llm_active()
+                LOGGER.info("后台预热最近活跃会话引擎完成 client_id=%s elapsed=%.1fs", cid, time.perf_counter() - t0)
+        except Exception as exc:
+            LOGGER.debug("后台预热会话跳过: %s", exc)
 
     def stop(self) -> None:
         """优雅下线：先通知运行中任务中止、再更新 offline 保留消息并释放子进程。"""
@@ -1923,6 +1961,12 @@ class RemoteControlAgent:
             daemon=True,
         )
         self._housekeeping_thread.start()
+        if self._llm_ready() and self.cfg.get("warmup_recent_client", True):
+            threading.Thread(
+                target=self._warmup_recent_session_async,
+                name="pc-warmup",
+                daemon=True,
+            ).start()
         self.client.connect_async(
             host=self.cfg["broker_host"],
             port=self.cfg["broker_port"],

@@ -1659,6 +1659,51 @@ class TestRemoteControlProto(unittest.TestCase):
             self.assertEqual(prep["encoding"], "gzip")
             self.assertLess(prep["wire_size"], len(med_html) // 3)
 
+    def test_fast_health_shortcut_and_warm_pool_retention(self) -> None:
+        """验证纯探活短句极速直通（免进 LLM）及热池会话 30 分钟保活免反复冷启。"""
+        import time
+        from mcp_bridge import QinlingMCPBridge
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) 纯探活短句直接走 _cmd_health，绝不触发 LLM 编排
+            bridge = QinlingMCPBridge(mcp_dir="d:/qinling/mcp", llm_cfg={"enabled": True, "engine": "deepseek"})
+            called = {"health": 0, "llm": 0}
+            bridge.invoke_hub_tool = lambda name, args=None: (  # type: ignore[method-assign]
+                called.__setitem__("health", called["health"] + 1),
+                {"mcp_services": [{"service": "scada", "online": True, "latency_ms": 12.0, "tool_count": 29}], "fes_services": {}},
+            )[1]
+            bridge._run_deepseek_agent = lambda *a, **kw: called.__setitem__("llm", called["llm"] + 1)  # type: ignore[method-assign]
+            reply, rep, _steps = bridge.handle_chat("你现在可用吗？")
+            self.assertEqual(called["health"], 1)
+            self.assertEqual(called["llm"], 0)
+            self.assertIn("1 / 1", reply)
+            self.assertIn("巡检", rep.title)
+
+            # 2) 热池保活：仅 1 个活跃主会话空闲 10 分钟仍在热池内不被杀，空闲超 30 分钟才回收
+            cfg = {
+                "device_id": "pc01",
+                "topic_prefix": "ctrl",
+                "app_secret": "sec-warm",
+                "max_skew_sec": 60,
+                "per_client_concurrency": 2,
+                "clients": {},
+                "mcp": {"mcp_dir": "d:/qinling/mcp", "config_path": "", "allow_control": False},
+                "llm": {"enabled": False},
+            }
+            mgr = ClientSessionManager(cfg, Path(tmp) / "reports")
+            s_main = mgr.get_or_create("mob_main")
+            closed = {"n": 0}
+            s_main.mcp_bridge.close = lambda: closed.__setitem__("n", closed["n"] + 1)  # type: ignore[method-assign]
+            s_main.last_llm_active_ts = time.time() - 600  # 10 分钟前
+            mgr.reap_idle_sessions(idle_sec=3600, runner_idle_sec=300, warm_runners=6, warm_runner_idle_sec=1800)
+            self.assertEqual(closed["n"], 0)
+            self.assertFalse(s_main.runner_released)
+
+            s_main.last_llm_active_ts = time.time() - 2000  # 超过 30 分钟
+            mgr.reap_idle_sessions(idle_sec=3600, runner_idle_sec=300, warm_runners=6, warm_runner_idle_sec=1800)
+            self.assertEqual(closed["n"], 1)
+            self.assertTrue(s_main.runner_released)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

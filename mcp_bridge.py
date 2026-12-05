@@ -1177,6 +1177,15 @@ class DeepSeekHarnessSessionRunner:
             self._active_signature = sig
         return session_obj
 
+    def warmup(self, system_prompt: str) -> bool:
+        """后台静默预热本机 DeepSeek Harness 引擎与 MCP 子进程，消除首次提问 20~35s 冷启动等待。"""
+        try:
+            with self._lock:
+                self._ensure_session(system_prompt, _noop_progress)
+            return True
+        except Exception:
+            return False
+
     def _snapshot_html_files(self) -> Dict[Path, Tuple[int, int]]:
         snap: Dict[Path, Tuple[int, int]] = {}
         if not self.artifact_dir.exists():
@@ -1737,6 +1746,18 @@ class QinlingMCPBridge:
         if not text or text in {"/帮助", "/help", "帮助", "help"}:
             return self._cmd_help(steps, report_step)
 
+        # 0. 纯探活/可用性短句极速直通（免去 LLM 编排与多轮等待，~2 秒返回实时全站健康状态）
+        norm_ping = re.sub(r"[？?！!。.,，\s]+", "", text).lower()
+        if len(norm_ping) <= 16 and norm_ping in {
+            "可用吗", "现在可用吗", "当前可用吗", "你现在可用吗", "你可用吗",
+            "在吗", "在线吗", "正常吗", "系统正常吗", "服务正常吗",
+            "状态正常吗", "连通性测试", "测试连通性", "ping", "areyouonline",
+        }:
+            reply, rep, st = self._cmd_health([], steps, report_step)
+            _check_cancelled(cancel_event)
+            self.append_history(text, reply)
+            return reply, rep, st
+
         # 1. 显式斜杠快捷指令（确定性、零 LLM 费用）
         if text.startswith("/"):
             cmd_head = text.split()[0].lower()
@@ -2259,17 +2280,43 @@ class QinlingMCPBridge:
             return any(self.is_engine_ready(e) for e in ("deepseek", "antigravity", "openai_compat"))
         return False
 
+    def warmup_default_engine(self) -> bool:
+        """对当前默认引擎执行轻量后台预热（目前针对 DeepSeek Harness 冷启动），失败静默忽略。"""
+        try:
+            if not self._is_llm_ready():
+                return False
+            engine = self._resolve_llm_engine()
+            if engine == "deepseek":
+                with self._lock:
+                    if self._ds_runner is None:
+                        self._ds_runner = DeepSeekHarnessSessionRunner(
+                            bridge=self,
+                            client_id=self.client_id,
+                            artifact_dir=self.artifact_dir,
+                            sessions_dir=self.dsh_sessions_dir,
+                        )
+                    runner = self._ds_runner
+                return runner.warmup(self._build_system_prompt(for_deepseek=True))
+        except Exception:
+            return False
+        return False
+
     def _build_system_prompt(self, for_antigravity: bool = False, for_deepseek: bool = False) -> str:
         can_write_html = for_antigravity or for_deepseek
         delivery_rule = (
             "4. 【通用产物与可视化网页直发能力】本系统已打通客户端网页附件直发与右侧「结果直览」实时交互渲染：\n"
-            "   - 当用户要求做成可视化网页、数据看板、图表、对比页面或 HTML 报告时，**绝对不要声称无法发文件，也不要去盲目搜索 report 等无关发文件工具**；\n"
-            "   - 优先直接复用上下文中刚查好的真实数据（必要时最多补查 1 次设备明细），生成零外部 CDN 依赖的单文件交互式 HTML（内联现代深色 CSS + 纯 SVG/Canvas 图表与悬停交互）；\n"
+            "   - **仅当用户明确要求**做成可视化网页、数据看板、图表、对比页面或 HTML 报告时，再生成自定义单文件交互式 HTML；普通查询（实时功率、天气/预测、调度求解、告警）拿到 MCP 数据后**直接用简洁 Markdown 回复结论即可**，后台会自动打包为美观 HTML，**严禁为普通查询额外交错调用 write/pwsh 生成脚本或页面**；\n"
+            "   - 生成可视化 HTML 时优先直接复用上下文已有真实数据（零外部 CDN 依赖，内联深色/语义变量 CSS + 纯 SVG/Canvas 图表），"
             + (
-                "   - 你可以直接输出完整 ```html ... ``` 代码块，或直接用文件工具在工作目录写入 `.html` 文件；系统会自动提取并推送到用户前端右侧直接预览，聊天气泡只展示简明说明即可。"
+                "**一次性写入单个 `.html` 文件（或直接输出完整 ```html ... ``` 代码块）后立即结束回复**；系统会自动提取推送到前端预览。"
                 if can_write_html
-                else "   - 直接在回复中输出完整 ```html ... ``` 代码块（可先附 2~3 行简明摘要），系统会自动剥离代码打包成 `.html` 文件并推送到用户前端右侧直接渲染预览。"
+                else "**一次性输出完整 ```html ... ``` 代码块后立即结束回复**；系统会自动剥离代码打包成 `.html` 文件推送到前端预览。"
             )
+            + "\n"
+            "5. 【极速响应铁律（严禁耗时自检循环）】远程手机/大屏用户要求 **5~15 秒内出结果**：\n"
+            "   - **严禁调用 `pwsh` / Shell / 终端命令**去跑 Python 校验脚本、启动无头浏览器截图或检查文件；\n"
+            "   - **严禁调用 `read_image` / 截图工具 / `present` 循环自检与反复 `edit` 返工**；写完 HTML 一次定稿即直接给出简明中文总结结束本轮；\n"
+            "   - 同一工具返回成功结果后**禁止重复调用同一工具**；问“可用吗/在吗”最多调 1 次 `hub_health_check(timeout=2.0)` 立即作答。"
         )
         if for_deepseek:
             call_sig = "mcp__qinling-energy-hub__hub_call_tool(service=..., tool_name=..., arguments={})"
